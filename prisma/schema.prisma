@@ -1,0 +1,13 @@
+// Esquema de Prisma para EDIN (ver ADR-002).
+// Todavía no hay modelos: llegan con el hito 2 (Gestión de equipo).
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}

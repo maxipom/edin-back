@@ -1,0 +1,71 @@
+# edin-back
+
+API REST de **EDIN**, el sistema de historias clínicas del centro terapéutico.
+NestJS 12 + TypeScript estricto + Prisma 7 + PostgreSQL.
+
+Las decisiones técnicas están en Notion (Edin → Arquitectura, ADR-001 a ADR-005).
+
+## Requisitos
+
+- Node.js 22 o más nuevo
+- Docker (Docker Desktop u OrbStack) para la base local
+
+## Cómo levantarlo
+
+```bash
+# 1. Dependencias (también genera el cliente de Prisma en src/generated/)
+npm install
+
+# 2. Variables de entorno
+cp .env.example .env
+
+# 3. Base de datos local (Postgres 17 en el puerto 5432)
+npm run db:up
+
+# 4. Migraciones (cuando haya modelos en prisma/schema.prisma)
+npm run db:migrate
+
+# 5. Back en modo desarrollo, con recarga al guardar
+npm run start:dev
+```
+
+Comprobá que todo anda:
+
+```bash
+curl http://localhost:3000/health
+# {"status":"ok","info":{"database":{"status":"up",...}},...}
+```
+
+Si la base está apagada, `/health` responde **503** con `"database": { "status": "down" }`.
+
+## Scripts
+
+| Script | Qué hace |
+| --- | --- |
+| `npm run start:dev` | Levanta el back con recarga automática |
+| `npm run build` / `npm run start:prod` | Compila a `dist/` y lo ejecuta |
+| `npm run db:up` / `npm run db:down` | Prende / apaga el Postgres local (los datos quedan en un volumen) |
+| `npm run db:migrate` | Crea y aplica migraciones a partir de `prisma/schema.prisma` |
+| `npm run db:studio` | Abre Prisma Studio para mirar la base |
+| `npm test` | Tests unitarios (Vitest) |
+| `npm run test:e2e` | Tests end to end (necesitan la base levantada) |
+| `npm run lint` / `npm run typecheck` / `npm run format` | Calidad de código |
+
+## Estructura
+
+```
+src/
+├── main.ts              # Arranca la app y escucha en PORT
+├── app.module.ts        # Módulo raíz: importa los demás
+├── config/env.ts        # Valida las variables de entorno con Zod
+├── prisma/              # PrismaModule (global) y PrismaService
+├── health/              # GET /health
+└── generated/prisma/    # Cliente de Prisma generado (no se commitea)
+prisma/schema.prisma     # Modelo de datos
+prisma.config.ts         # Configuración del CLI de Prisma
+docker-compose.yml       # Postgres para desarrollo
+```
+
+## Variables de entorno
+
+Ver `.env.example`. Si falta una variable obligatoria o tiene un formato inválido, la app no arranca y dice cuál.

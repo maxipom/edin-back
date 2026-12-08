@@ -1,0 +1,20 @@
+# Dependencias y build
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Cliente de Prisma generado (se regenera con `npm install` / `prisma generate`)
+src/generated/
+
+# Variables de entorno: solo se commitea .env.example
+.env
+.env.*
+!.env.example
+
+# Sistema operativo y editores
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.log

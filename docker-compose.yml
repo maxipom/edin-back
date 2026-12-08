@@ -1,0 +1,22 @@
+# Postgres para desarrollo local. NO es la base de producción (ver ADR-003 y ADR-005).
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: edin-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: edin
+      POSTGRES_PASSWORD: edin
+      POSTGRES_DB: edin
+    ports:
+      - '5432:5432'
+    volumes:
+      - edin-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U edin -d edin']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  edin-db-data:
