@@ -56,6 +56,7 @@ Si la base está apagada, `/health` responde **503** con `"database": { "status"
 ```
 src/
 ├── main.ts              # Arranca la app y escucha en PORT
+├── app.setup.ts         # CORS y otra config HTTP (la usan main.ts y los e2e)
 ├── app.module.ts        # Módulo raíz: importa los demás
 ├── config/env.ts        # Valida las variables de entorno con Zod
 ├── prisma/              # PrismaModule (global) y PrismaService
@@ -68,4 +69,6 @@ docker-compose.yml       # Postgres para desarrollo
 
 ## Variables de entorno
 
-Ver `.env.example`. Si falta una variable obligatoria o tiene un formato inválido, la app no arranca y dice cuál.
+Ver `.env.example`. `CORS_ORIGINS` lista los orígenes del front que pueden llamar a la API desde el navegador (en local, `http://localhost:3001`, donde corre edin-front).
+
+Si falta una variable obligatoria o tiene un formato inválido, la app no arranca y dice cuál.
