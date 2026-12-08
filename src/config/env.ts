@@ -11,6 +11,21 @@ const envSchema = z.object({
     .default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+  /**
+   * Orígenes (esquema + host + puerto) desde los que un navegador puede
+   * llamar a esta API. Separados por coma, ej.:
+   * "http://localhost:3001,https://edin.vercel.app"
+   */
+  CORS_ORIGINS: z
+    .string()
+    .default('http://localhost:3001')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((origin) => origin.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.url({ protocol: /^https?$/ })).min(1)),
 });
 
 export type Env = z.infer<typeof envSchema>;
