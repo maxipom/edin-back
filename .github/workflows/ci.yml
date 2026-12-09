@@ -1,0 +1,72 @@
+name: CI
+
+# Lint, typecheck, unit and e2e tests and build on every pull request and on
+# pushes to main and develop. The PR stays red if any step fails.
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Throwaway Postgres for the e2e tests. Test credentials only, no real data.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: edin
+          POSTGRES_PASSWORD: edin
+          POSTGRES_DB: edin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U edin -d edin"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://edin:edin@localhost:5432/edin?schema=public
+      CORS_ORIGINS: http://localhost:3001
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      # postinstall runs `prisma generate`.
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      - name: E2E tests
+        run: npm run test:e2e
+
+      - name: Build
+        run: npm run build
