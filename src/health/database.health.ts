@@ -3,9 +3,9 @@ import { HealthIndicatorService } from '@nestjs/terminus';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 /**
- * Indicador propio de salud de la base: corre un SELECT 1 con Prisma.
- * Usamos uno propio en vez del PrismaHealthIndicator de Terminus porque ese
- * prueba primero un comando de MongoDB y decide por el texto del error.
+ * Custom database health indicator: runs SELECT 1 through Prisma.
+ * We use our own instead of Terminus' PrismaHealthIndicator because that one
+ * first tries a MongoDB command and decides based on the error text.
  */
 @Injectable()
 export class DatabaseHealthIndicator {

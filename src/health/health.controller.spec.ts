@@ -6,7 +6,7 @@ import { DatabaseHealthIndicator } from './database.health.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 describe('HealthController', () => {
-  // Reemplazamos PrismaService por un doble: el test no necesita una base real.
+  // PrismaService is replaced by a test double: no real database needed.
   async function setup(queryRaw: () => Promise<unknown>) {
     const moduleRef = await Test.createTestingModule({
       imports: [TerminusModule],
@@ -19,7 +19,7 @@ describe('HealthController', () => {
     return moduleRef.get(HealthController);
   }
 
-  it('devuelve ok cuando la base responde', async () => {
+  it('returns ok when the database responds', async () => {
     const controller = await setup(() => Promise.resolve([{ '?column?': 1 }]));
     await expect(controller.check()).resolves.toMatchObject({
       status: 'ok',
@@ -27,7 +27,7 @@ describe('HealthController', () => {
     });
   });
 
-  it('tira 503 cuando la base no responde', async () => {
+  it('throws 503 when the database does not respond', async () => {
     const controller = await setup(() =>
       Promise.reject(new Error('connection refused')),
     );

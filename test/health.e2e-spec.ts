@@ -5,7 +5,7 @@ import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 
-// Necesita la base levantada (`npm run db:up`) y un .env válido.
+// Needs the database running (`npm run db:up`) and a valid .env.
 describe('GET /health (e2e)', () => {
   let app: INestApplication<App>;
 
@@ -23,7 +23,7 @@ describe('GET /health (e2e)', () => {
     await app.close();
   });
 
-  it('responde 200 con la base arriba', async () => {
+  it('responds 200 when the database is up', async () => {
     const res = await request(app.getHttpServer()).get('/health').expect(200);
     expect(res.body).toMatchObject({
       status: 'ok',
@@ -31,7 +31,7 @@ describe('GET /health (e2e)', () => {
     });
   });
 
-  it('autoriza por CORS al origen del front', async () => {
+  it('allows the front-end origin through CORS', async () => {
     const res = await request(app.getHttpServer())
       .get('/health')
       .set('Origin', 'http://localhost:3001')
@@ -42,7 +42,7 @@ describe('GET /health (e2e)', () => {
     expect(res.headers['access-control-allow-credentials']).toBe('true');
   });
 
-  it('no autoriza por CORS a un origen desconocido', async () => {
+  it('does not allow an unknown origin through CORS', async () => {
     const res = await request(app.getHttpServer())
       .get('/health')
       .set('Origin', 'https://otro-sitio.example')

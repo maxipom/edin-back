@@ -2,8 +2,8 @@ import { Global, Module } from '@nestjs/common';
 import { PrismaService } from './prisma.service.js';
 
 /**
- * Global: cualquier módulo puede inyectar PrismaService sin importar
- * PrismaModule. Es una excepción a propósito, solo para infraestructura.
+ * Global: any module can inject PrismaService without importing
+ * PrismaModule. A deliberate exception, for infrastructure only.
  */
 @Global()
 @Module({
