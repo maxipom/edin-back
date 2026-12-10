@@ -11,8 +11,16 @@ import { type SessionUser, toSessionUser } from './session-user.js';
 /** Consecutive failed attempts that lock password login (HU-01, criterion 5). */
 export const MAX_FAILED_ATTEMPTS = 5;
 
+/** What we use from the Google account (comes from Google's profile). */
+export interface GoogleAccount {
+  email: string | undefined;
+  /** Google confirmed the person owns that address. */
+  emailVerified: boolean;
+}
+
 /**
- * Validates email and password. Called by Passport's local strategy.
+ * Validates email and password (local strategy) and Google accounts (Google
+ * strategy).
  *
  * Rules (HU-01):
  * - Unknown email, pending invitation or wrong password → always the same
@@ -121,6 +129,68 @@ export class AuthService implements OnModuleInit {
         where: { id: user.id },
         data: { passwordHash: await argon2.hash(password) },
       });
+    }
+    return toSessionUser(user);
+  }
+
+  /**
+   * Validates a Google account. Called by GoogleStrategy once Google has
+   * confirmed who the person is.
+   *
+   * Rules (HU-01):
+   * - Only the email the person was invited with is accepted (criterion 3):
+   *   the Google email must be a team member's login email.
+   * - Unknown email → its own notice (criterion 6). Unlike password login,
+   *   saying "no account" reveals nothing here: Google already proved the
+   *   person owns that address.
+   * - Disabled or pending invitation → their notices (criteria 7 and 8).
+   * - The 5-failed-attempts lock does NOT apply: Google login stays
+   *   available (criterion 5).
+   */
+  async validateGoogleAccount(
+    account: GoogleAccount,
+    origin: RequestOrigin,
+  ): Promise<SessionUser> {
+    const email = account.email ? normalizeEmail(account.email) : undefined;
+    const user =
+      email && account.emailVerified
+        ? await this.prisma.user.findUnique({
+            where: { email },
+            include: { person: true, roles: { include: { role: true } } },
+          })
+        : null;
+
+    const reject = async (
+      code: AuthErrorCode,
+      details: string,
+    ): Promise<never> => {
+      await this.activityLog.record({
+        actorId: user?.personId ?? null,
+        action: 'login_failed',
+        entity: 'User',
+        entityId: user?.id,
+        outcome: 'denied',
+        details: `google: ${details}`,
+        origin,
+      });
+      throw new AuthError(code);
+    };
+
+    if (!email) {
+      return reject('GOOGLE_ACCOUNT_NOT_FOUND', 'no email in the profile');
+    }
+    if (!account.emailVerified) {
+      // An unverified address could belong to someone else: never trust it.
+      return reject('GOOGLE_ACCOUNT_NOT_FOUND', `unverified email: ${email}`);
+    }
+    if (!user) {
+      return reject('GOOGLE_ACCOUNT_NOT_FOUND', `unknown email: ${email}`);
+    }
+    if (user.status === 'DISABLED') {
+      return reject('USER_DISABLED', 'user disabled');
+    }
+    if (user.status === 'INVITATION_PENDING') {
+      return reject('INVITATION_PENDING', 'invitation pending');
     }
     return toSessionUser(user);
   }

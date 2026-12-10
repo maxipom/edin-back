@@ -1,37 +1,66 @@
 import { z } from 'zod';
 
+/** Optional text variable; an empty value (`NAME=`) counts as missing. */
+const optionalString = z.preprocess(
+  (value) => (value === '' ? undefined : value),
+  z.string().optional(),
+);
+
 /**
  * Environment variables the backend needs.
  * If one is missing or malformed, the app does not start
  * (better to fail at startup than in the middle of a request).
  */
-const envSchema = z.object({
-  NODE_ENV: z
-    .enum(['development', 'test', 'production'])
-    .default('development'),
-  PORT: z.coerce.number().int().positive().default(3000),
-  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
-  /**
-   * Origins (scheme + host + port) a browser may call this API from.
-   * Comma-separated, e.g.:
-   * "http://localhost:3001,https://edin.vercel.app"
-   */
-  CORS_ORIGINS: z
-    .string()
-    .default('http://localhost:3001')
-    .transform((value) =>
-      value
-        .split(',')
-        .map((origin) => origin.trim())
-        .filter(Boolean),
-    )
-    .pipe(z.array(z.url({ protocol: /^https?$/ })).min(1)),
-  /**
-   * Minutes without activity after which a session ends on its own
-   * (HU-01, criterion 13). Proposal pending confirmation with the client: 30.
-   */
-  SESSION_IDLE_MINUTES: z.coerce.number().int().positive().default(30),
-});
+const envSchema = z
+  .object({
+    NODE_ENV: z
+      .enum(['development', 'test', 'production'])
+      .default('development'),
+    PORT: z.coerce.number().int().positive().default(3000),
+    DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+    /**
+     * Origins (scheme + host + port) a browser may call this API from.
+     * Comma-separated, e.g.:
+     * "http://localhost:3001,https://edin.vercel.app"
+     */
+    CORS_ORIGINS: z
+      .string()
+      .default('http://localhost:3001')
+      .transform((value) =>
+        value
+          .split(',')
+          .map((origin) => origin.trim())
+          .filter(Boolean),
+      )
+      .pipe(z.array(z.url({ protocol: /^https?$/ })).min(1)),
+    /**
+     * Minutes without activity after which a session ends on its own
+     * (HU-01, criterion 13). Proposal pending confirmation with the client: 30.
+     */
+    SESSION_IDLE_MINUTES: z.coerce.number().int().positive().default(30),
+    /**
+     * Front-end base URL. After Google login the browser is sent back here:
+     * to the user's home page, or to /login?error=CODE if it failed.
+     */
+    FRONTEND_URL: z
+      .url({ protocol: /^https?$/ })
+      .default('http://localhost:3001'),
+    /**
+     * Google OAuth client (HU-01, ADR-004), created in Google Cloud Console.
+     * Optional: without them the app starts and "Continue with Google"
+     * answers GOOGLE_UNAVAILABLE. Both or neither.
+     */
+    GOOGLE_CLIENT_ID: optionalString,
+    GOOGLE_CLIENT_SECRET: optionalString,
+    /** Must match one of the redirect URIs registered for the Google client. */
+    GOOGLE_CALLBACK_URL: z
+      .url({ protocol: /^https?$/ })
+      .default('http://localhost:3000/auth/google/callback'),
+  })
+  .refine((env) => !env.GOOGLE_CLIENT_ID === !env.GOOGLE_CLIENT_SECRET, {
+    message: 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET go together',
+    path: ['GOOGLE_CLIENT_SECRET'],
+  });
 
 export type Env = z.infer<typeof envSchema>;
 
