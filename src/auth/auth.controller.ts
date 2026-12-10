@@ -13,6 +13,10 @@ import type { Request, Response } from 'express';
 import { ActivityLogService } from '../activity-log/activity-log.service.js';
 import type { Env } from '../config/env.js';
 import { CurrentSession, Public } from './decorators.js';
+import {
+  GoogleAuthGuard,
+  type GoogleAuthRequest,
+} from './google-auth.guard.js';
 import { LocalAuthGuard } from './local-auth.guard.js';
 import { originOf } from './request-origin.js';
 import { SESSION_COOKIE, sessionCookieOptions } from './session-cookie.js';
@@ -28,6 +32,7 @@ interface SessionResponse {
 @Controller('auth')
 export class AuthController {
   private readonly production: boolean;
+  private readonly frontendUrl: string;
 
   constructor(
     private readonly sessions: SessionsService,
@@ -35,6 +40,7 @@ export class AuthController {
     config: ConfigService<Env, true>,
   ) {
     this.production = config.get('NODE_ENV', { infer: true }) === 'production';
+    this.frontendUrl = config.get('FRONTEND_URL', { infer: true });
   }
 
   /**
@@ -51,19 +57,56 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<SessionResponse> {
     const user = req.user as SessionUser;
-    const origin = originOf(req);
-    const { token, sessionId } = await this.sessions.open(user.id, origin);
-    await this.activityLog.record({
-      actorId: user.personId,
-      action: 'login',
-      entity: 'Session',
-      entityId: sessionId,
-      outcome: 'success',
-      details: 'email and password',
-      origin,
-    });
-    res.cookie(SESSION_COOKIE, token, sessionCookieOptions(this.production));
+    await this.startSession(user, 'email and password', req, res);
     return { user, idleMinutes: this.sessions.idleMinutes };
+  }
+
+  /**
+   * GET /auth/google → the front end's "Continue with Google" button is a
+   * plain link here (not a fetch). GoogleAuthGuard redirects the browser to
+   * Google, so this handler only runs if Google login is not configured.
+   */
+  @Public()
+  @UseGuards(GoogleAuthGuard)
+  @Get('google')
+  startGoogleLogin(@Req() req: GoogleAuthRequest, @Res() res: Response): void {
+    const code = req.googleAuthFailure?.code ?? 'GOOGLE_FAILED';
+    res.redirect(this.frontend(`/login?error=${code}`));
+  }
+
+  /**
+   * GET /auth/google/callback → Google sends the browser back here.
+   * Success: opens the session, sets the cookie and redirects to the home
+   * page of the user's role (criterion 11). Failure: redirects to
+   * /login?error=CODE so the front end shows the matching notice.
+   */
+  @Public()
+  @UseGuards(GoogleAuthGuard)
+  @Get('google/callback')
+  async finishGoogleLogin(
+    @Req() req: GoogleAuthRequest,
+    @Res() res: Response,
+  ): Promise<void> {
+    const failure = req.googleAuthFailure;
+    if (failure || !req.user) {
+      const code = failure?.code ?? 'GOOGLE_FAILED';
+      if (!failure?.logged) {
+        // Failures nobody logged yet (cancelled, Google error): criterion 14.
+        await this.activityLog.record({
+          actorId: null,
+          action: 'login_failed',
+          entity: 'User',
+          outcome: 'denied',
+          details: `google: ${code}`,
+          origin: originOf(req),
+        });
+      }
+      res.redirect(this.frontend(`/login?error=${code}`));
+      return;
+    }
+    const user = req.user as SessionUser;
+    await this.startSession(user, 'google', req, res);
+    res.redirect(this.frontend(user.homePath));
   }
 
   /**
@@ -88,5 +131,31 @@ export class AuthController {
   @Get('me')
   me(@CurrentSession() session: ValidSession): SessionResponse {
     return { user: session.user, idleMinutes: this.sessions.idleMinutes };
+  }
+
+  /** Opens the session, logs the login and sets the cookie (both login methods). */
+  private async startSession(
+    user: SessionUser,
+    method: 'email and password' | 'google',
+    req: Request,
+    res: Response,
+  ): Promise<void> {
+    const origin = originOf(req);
+    const { token, sessionId } = await this.sessions.open(user.id, origin);
+    await this.activityLog.record({
+      actorId: user.personId,
+      action: 'login',
+      entity: 'Session',
+      entityId: sessionId,
+      outcome: 'success',
+      details: method,
+      origin,
+    });
+    res.cookie(SESSION_COOKIE, token, sessionCookieOptions(this.production));
+  }
+
+  /** Absolute front-end URL. Paths are always ours, never taken from the request. */
+  private frontend(path: string): string {
+    return new URL(path, this.frontendUrl).toString();
   }
 }

@@ -10,7 +10,16 @@ export type AuthErrorCode =
   | 'USER_DISABLED'
   | 'INVITATION_PENDING'
   | 'SESSION_EXPIRED'
-  | 'UNAUTHENTICATED';
+  | 'UNAUTHENTICATED'
+  // Google login (sent to the front end as /login?error=CODE).
+  /** The Google email is not a team member's (HU-01, criterion 6). */
+  | 'GOOGLE_ACCOUNT_NOT_FOUND'
+  /** The person closed or cancelled the Google screen. */
+  | 'GOOGLE_CANCELLED'
+  /** Google answered with an error, or the `state` check failed. */
+  | 'GOOGLE_FAILED'
+  /** The backend has no Google client configured. */
+  | 'GOOGLE_UNAVAILABLE';
 
 export class AuthError extends UnauthorizedException {
   constructor(readonly code: AuthErrorCode) {

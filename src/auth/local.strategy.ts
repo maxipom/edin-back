@@ -9,7 +9,7 @@ import type { SessionUser } from './session-user.js';
 /**
  * Passport "local" strategy (ADR-004): reads `email` and `password` from the
  * body and delegates validation to AuthService. Whatever `validate` returns
- * ends up in `req.user`. Google will be another strategy next to this one.
+ * ends up in `req.user`. GoogleStrategy is the other one.
  */
 @Injectable()
 export class LocalStrategy extends PassportStrategy(Strategy) {
