@@ -21,6 +21,7 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 
 ## Stack y convenciones
 
+- Todo el código en inglés: identificadores, nombres de archivo, tablas, comentarios y mensajes de commit. Los textos que ve el usuario y los datos (ej. nombres de roles) quedan en español.
 - NestJS 12, ESM: los imports relativos terminan en `.js`; no existe `__dirname` (usar `import.meta.dirname`).
 - TypeScript estricto (`strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, etc.). No relajar flags para que compile.
 - Prisma 7 con el generador `prisma-client`: el cliente se genera en `src/generated/prisma` (ignorado por git) y se importa desde `../generated/prisma/client.js`. La conexión usa el driver adapter `@prisma/adapter-pg`. La URL del CLI está en `prisma.config.ts`.
@@ -36,6 +37,7 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - `npm run start:dev` → back en http://localhost:3000; `GET /health` chequea la base.
 - `npm test`, `npm run test:e2e`, `npm run lint`, `npm run typecheck`.
 - `npm run db:migrate` → nueva migración tras cambiar `prisma/schema.prisma`.
+- `npm run db:seed` → usuarios de prueba (`prisma/seed.ts`); también destraba los bloqueados.
 
 ## Documentación de Nest y Prisma
 

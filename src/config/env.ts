@@ -1,9 +1,9 @@
 import { z } from 'zod';
 
 /**
- * Variables de entorno que necesita el back.
- * Si falta alguna o tiene un formato inválido, la app no arranca
- * (mejor fallar al inicio que en medio de un pedido).
+ * Environment variables the backend needs.
+ * If one is missing or malformed, the app does not start
+ * (better to fail at startup than in the middle of a request).
  */
 const envSchema = z.object({
   NODE_ENV: z
@@ -12,8 +12,8 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   /**
-   * Orígenes (esquema + host + puerto) desde los que un navegador puede
-   * llamar a esta API. Separados por coma, ej.:
+   * Origins (scheme + host + port) a browser may call this API from.
+   * Comma-separated, e.g.:
    * "http://localhost:3001,https://edin.vercel.app"
    */
   CORS_ORIGINS: z
@@ -26,6 +26,11 @@ const envSchema = z.object({
         .filter(Boolean),
     )
     .pipe(z.array(z.url({ protocol: /^https?$/ })).min(1)),
+  /**
+   * Minutes without activity after which a session ends on its own
+   * (HU-01, criterion 13). Proposal pending confirmation with the client: 30.
+   */
+  SESSION_IDLE_MINUTES: z.coerce.number().int().positive().default(30),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -34,7 +39,7 @@ export function validateEnv(config: Record<string, unknown>): Env {
   const result = envSchema.safeParse(config);
   if (!result.success) {
     throw new Error(
-      `Variables de entorno inválidas:\n${z.prettifyError(result.error)}`,
+      `Invalid environment variables:\n${z.prettifyError(result.error)}`,
     );
   }
   return result.data;

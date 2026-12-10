@@ -1,4 +1,4 @@
-# Postgres para desarrollo local. NO es la base de producción (ver ADR-003 y ADR-005).
+# Postgres for local development. NOT the production database (see ADR-003 and ADR-005).
 services:
   db:
     image: postgres:17-alpine

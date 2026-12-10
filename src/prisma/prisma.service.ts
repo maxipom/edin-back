@@ -5,8 +5,8 @@ import { PrismaClient } from '../generated/prisma/client.js';
 import type { Env } from '../config/env.js';
 
 /**
- * Único cliente de Prisma de la app. Cada PrismaClient tiene su propio pool
- * de conexiones, así que se crea uno solo y se inyecta donde haga falta.
+ * The app's only Prisma client. Each PrismaClient has its own connection
+ * pool, so a single one is created and injected wherever it's needed.
  */
 @Injectable()
 export class PrismaService

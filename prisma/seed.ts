@@ -1,0 +1,120 @@
+/**
+ * Test data for local development. DO NOT run in production.
+ *
+ *   npm run db:seed
+ *
+ * Idempotent: it can be run again whenever needed, and it also resets the
+ * test users' password and unlocks them (handy while "Forgot my password"
+ * doesn't exist yet).
+ */
+import 'dotenv/config';
+import { PrismaPg } from '@prisma/adapter-pg';
+import * as argon2 from 'argon2';
+import {
+  PrismaClient,
+  type UserStatus,
+} from '../src/generated/prisma/client.js';
+
+if (process.env['NODE_ENV'] === 'production') {
+  throw new Error('The test seed must not run in production.');
+}
+
+const PASSWORD = process.env['SEED_PASSWORD'] ?? 'Edin-Prueba-2026';
+
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: process.env['DATABASE_URL'] }),
+});
+
+// Roles with their home page (HU-01, criterion 11). Priority: lower = broader
+// scope. Role names are data shown to users, so they stay in Spanish.
+// Coordinación and Secretaría will be added once their home page is defined.
+const ROLES = [
+  { name: 'Dirección', priority: 1, homePath: '/dashboard' },
+  { name: 'Terapeuta', priority: 3, homePath: '/my-patients' },
+] as const;
+
+const USERS: {
+  email: string;
+  firstName: string;
+  lastName: string;
+  status: UserStatus;
+  roles: string[];
+}[] = [
+  {
+    email: 'direccion@edin.test',
+    firstName: 'Sofía',
+    lastName: 'Medina',
+    status: 'ACTIVE',
+    roles: ['Dirección', 'Terapeuta'],
+  },
+  {
+    email: 'terapeuta@edin.test',
+    firstName: 'Tomás',
+    lastName: 'Ríos',
+    status: 'ACTIVE',
+    roles: ['Terapeuta'],
+  },
+  {
+    email: 'deshabilitado@edin.test',
+    firstName: 'Laura',
+    lastName: 'Paz',
+    status: 'DISABLED',
+    roles: ['Terapeuta'],
+  },
+  {
+    email: 'invitada@edin.test',
+    firstName: 'Clara',
+    lastName: 'Sosa',
+    status: 'INVITATION_PENDING',
+    roles: ['Terapeuta'],
+  },
+];
+
+async function main() {
+  const roleIds = new Map<string, string>();
+  for (const role of ROLES) {
+    const { id } = await prisma.role.upsert({
+      where: { name: role.name },
+      update: { priority: role.priority, homePath: role.homePath },
+      create: role,
+    });
+    roleIds.set(role.name, id);
+  }
+
+  const passwordHash = await argon2.hash(PASSWORD);
+  for (const u of USERS) {
+    const access = {
+      status: u.status,
+      // A pending invitation has no password yet.
+      passwordHash: u.status === 'INVITATION_PENDING' ? null : passwordHash,
+      failedAttempts: 0,
+      passwordLockedAt: null,
+    };
+    const user = await prisma.user.upsert({
+      where: { email: u.email },
+      update: access,
+      create: {
+        email: u.email,
+        ...access,
+        person: { create: { firstName: u.firstName, lastName: u.lastName } },
+      },
+    });
+    for (const roleName of u.roles) {
+      const roleId = roleIds.get(roleName);
+      if (!roleId) throw new Error(`Unknown role: ${roleName}`);
+      await prisma.userRole.upsert({
+        where: { userId_roleId: { userId: user.id, roleId } },
+        update: {},
+        create: { userId: user.id, roleId },
+      });
+    }
+    console.log(`✔ ${u.email} (${u.status.toLowerCase()})`);
+  }
+  console.log(`Test users' password: ${PASSWORD}`);
+}
+
+try {
+  await main();
+} finally {
+  await prisma.$disconnect();
+}

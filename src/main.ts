@@ -6,7 +6,7 @@ import type { Env } from './config/env.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  // Llama a onModuleDestroy (cierra las conexiones a la base) al recibir SIGTERM.
+  // Calls onModuleDestroy (closes database connections) on SIGTERM.
   app.enableShutdownHooks();
   configureApp(app);
   const config = app.get<ConfigService<Env, true>>(ConfigService);

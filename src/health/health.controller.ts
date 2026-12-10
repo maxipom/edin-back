@@ -1,7 +1,9 @@
 import { Controller, Get } from '@nestjs/common';
 import { HealthCheck, HealthCheckService } from '@nestjs/terminus';
+import { Public } from '../auth/decorators.js';
 import { DatabaseHealthIndicator } from './database.health.js';
 
+@Public()
 @Controller('health')
 export class HealthController {
   constructor(
@@ -11,7 +13,7 @@ export class HealthController {
 
   /**
    * GET /health
-   * 200 si la base responde; 503 si no responde o tarda más de 1,5 s.
+   * 200 if the database responds; 503 if it doesn't or takes over 1.5 s.
    */
   @Get()
   @HealthCheck()
