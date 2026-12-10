@@ -72,3 +72,15 @@ docker-compose.yml       # Postgres para desarrollo
 Ver `.env.example`. `CORS_ORIGINS` lista los orígenes del front que pueden llamar a la API desde el navegador (en local, `http://localhost:3001`, donde corre edin-front).
 
 Si falta una variable obligatoria o tiene un formato inválido, la app no arranca y dice cuál.
+
+## Ingreso con Google (HU-01)
+
+Es opcional en local: sin `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` el back arranca igual y "Continuar con Google" vuelve a `/login?error=GOOGLE_UNAVAILABLE`.
+
+Para probarlo de verdad:
+
+1. En Google Cloud Console → APIs y servicios → Credenciales, crear un **ID de cliente de OAuth** de tipo "Aplicación web".
+2. En "URIs de redireccionamiento autorizados", agregar `http://localhost:3000/auth/google/callback` (y la del entorno de prueba cuando exista).
+3. Copiar el ID y el secreto en tu `.env` (el secreto nunca va al repo).
+
+Flujo: el botón del front es un link a `GET /auth/google`; Google vuelve a `GET /auth/google/callback`, que abre la sesión y redirige a `FRONTEND_URL` + el inicio del rol, o a `FRONTEND_URL/login?error=CODIGO` si falló (`GOOGLE_ACCOUNT_NOT_FOUND`, `USER_DISABLED`, `INVITATION_PENDING`, `GOOGLE_CANCELLED`, `GOOGLE_FAILED`, `GOOGLE_UNAVAILABLE`).
