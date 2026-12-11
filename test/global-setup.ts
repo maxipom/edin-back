@@ -46,6 +46,7 @@ export default async function setup(): Promise<void> {
     await db.query(
       `INSERT INTO role (id, name, priority, home_path) VALUES
          (gen_random_uuid(), 'Dirección', 1, '/dashboard'),
+         (gen_random_uuid(), 'Coordinación', 2, '/team'),
          (gen_random_uuid(), 'Terapeuta', 3, '/my-patients')
        ON CONFLICT (name) DO NOTHING`,
     );

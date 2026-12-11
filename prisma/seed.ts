@@ -27,9 +27,11 @@ const prisma = new PrismaClient({
 
 // Roles with their home page (HU-01, criterion 11). Priority: lower = broader
 // scope. Role names are data shown to users, so they stay in Spanish.
-// Coordinación and Secretaría will be added once their home page is defined.
+// Secretaría will be added once its home page is defined. Coordinación starts
+// on Equipo, the only screen it has for now (HU-05).
 const ROLES = [
   { name: 'Dirección', priority: 1, homePath: '/dashboard' },
+  { name: 'Coordinación', priority: 2, homePath: '/team' },
   { name: 'Terapeuta', priority: 3, homePath: '/my-patients' },
 ] as const;
 
@@ -65,11 +67,19 @@ const USERS: {
     areas: ['Psicología'],
   },
   {
+    email: 'coordinacion@edin.test',
+    firstName: 'Julián',
+    lastName: 'Méndez',
+    status: 'ACTIVE',
+    roles: ['Coordinación'],
+  },
+  {
     email: 'deshabilitado@edin.test',
     firstName: 'Laura',
     lastName: 'Paz',
     status: 'DISABLED',
     roles: ['Terapeuta'],
+    areas: ['Orientación familiar'],
   },
   {
     email: 'invitada@edin.test',

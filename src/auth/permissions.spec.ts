@@ -27,6 +27,10 @@ describe('permissionsOf', () => {
     ]);
   });
 
+  it('Coordinación sees the team but does not invite (HU-05)', () => {
+    expect(permissionsOf(['Coordinación'])).toEqual(['team.view']);
+  });
+
   it('a role without permissions gives none', () => {
     expect(permissionsOf(['Terapeuta'])).toEqual([]);
   });
