@@ -20,45 +20,14 @@ import { Prisma } from '../generated/prisma/client.js';
 import { MailSender } from '../mail/mail-sender.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { invitationEmail } from './invitation-email.js';
+import { AreasService, type Option } from '../areas/areas.service.js';
+import { type Member, memberInclude, sortMembers, toMember } from './member.js';
 import type { InviteMemberInput } from './team.schemas.js';
+
+export type { Member, Option };
 
 /** The invitation link works for 7 days (HU-02, criterion 10). */
 export const INVITATION_TTL_MS = 7 * 24 * 60 * 60_000;
-
-/** Status shown on the member's card. "Expired" is computed, not stored. */
-export type MemberStatus =
-  'ACTIVE' | 'DISABLED' | 'INVITATION_PENDING' | 'INVITATION_EXPIRED';
-
-export interface Member {
-  userId: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  status: MemberStatus;
-  roles: string[];
-  areas: string[];
-  /** Only while the invitation is pending or expired. */
-  invitation: { sentAt: string; expiresAt: string } | null;
-}
-
-export interface Option {
-  id: string;
-  name: string;
-}
-
-const memberInclude = {
-  person: true,
-  roles: { include: { role: true } },
-  areas: { include: { area: true } },
-  // The current link: not used and not replaced by a resend.
-  invitations: {
-    where: { usedAt: null, supersededAt: null },
-    orderBy: { createdAt: 'desc' },
-    take: 1,
-  },
-} satisfies Prisma.UserInclude;
-
-type MemberRow = Prisma.UserGetPayload<{ include: typeof memberInclude }>;
 
 @Injectable()
 export class TeamService {
@@ -69,6 +38,7 @@ export class TeamService {
     private readonly prisma: PrismaService,
     private readonly mail: MailSender,
     private readonly activityLog: ActivityLogService,
+    private readonly areas: AreasService,
     config: ConfigService<Env, true>,
   ) {
     this.frontendUrl = config.get('FRONTEND_URL', { infer: true });
@@ -81,29 +51,20 @@ export class TeamService {
         orderBy: { priority: 'asc' },
         select: { id: true, name: true },
       }),
-      this.prisma.area.findMany({
-        where: { active: true },
-        orderBy: { name: 'asc' },
-        select: { id: true, name: true },
-      }),
+      this.areas.active(),
     ]);
     return { roles, areas };
   }
 
   /**
-   * Everyone on the team. Minimal version for the HU-02 cards; filters,
-   * search and pending items come with "Consultar equipo" (HU-05).
+   * Everyone on the Equipo screen (HU-05): active and disabled members and
+   * pending or expired invitations, already in the screen's order. Search
+   * and filters happen in the front end: the center has about 15 people.
    */
   async members(): Promise<Member[]> {
-    const rows = await this.prisma.user.findMany({
-      include: memberInclude,
-      orderBy: [
-        { person: { lastName: 'asc' } },
-        { person: { firstName: 'asc' } },
-      ],
-    });
+    const rows = await this.prisma.user.findMany({ include: memberInclude });
     const now = new Date();
-    return rows.map((row) => toMember(row, now));
+    return sortMembers(rows.map((row) => toMember(row, now)));
   }
 
   /**
@@ -314,37 +275,6 @@ export class TeamService {
       );
     }
   }
-}
-
-function toMember(row: MemberRow, now: Date): Member {
-  const invitation = row.invitations[0];
-  let status: MemberStatus = row.status;
-  if (
-    status === 'INVITATION_PENDING' &&
-    invitation &&
-    invitation.expiresAt <= now
-  ) {
-    status = 'INVITATION_EXPIRED';
-  }
-  return {
-    userId: row.id,
-    firstName: row.person.preferredName ?? row.person.firstName,
-    lastName: row.person.lastName,
-    email: row.email,
-    status,
-    roles: row.roles
-      .map((ur) => ur.role)
-      .sort((a, b) => a.priority - b.priority)
-      .map((r) => r.name),
-    areas: row.areas.map((ua) => ua.area.name).sort(),
-    invitation:
-      row.status === 'INVITATION_PENDING' && invitation
-        ? {
-            sentAt: invitation.createdAt.toISOString(),
-            expiresAt: invitation.expiresAt.toISOString(),
-          }
-        : null,
-  };
 }
 
 /** Random link token. Only its hash goes to the database. */
