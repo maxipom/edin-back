@@ -19,7 +19,7 @@ npm install
 # 2. Variables de entorno
 cp .env.example .env
 
-# 3. Base de datos local (Postgres 17 en el puerto 5432)
+# 3. Base de datos local (Postgres 17 en el puerto 5432) y Mailpit
 npm run db:up
 
 # 4. Migraciones (cuando haya modelos en prisma/schema.prisma)
@@ -84,3 +84,10 @@ Para probarlo de verdad:
 3. Copiar el ID y el secreto en tu `.env` (el secreto nunca va al repo).
 
 Flujo: el botón del front es un link a `GET /auth/google`; Google vuelve a `GET /auth/google/callback`, que abre la sesión y redirige a `FRONTEND_URL` + el inicio del rol, o a `FRONTEND_URL/login?error=CODIGO` si falló (`GOOGLE_ACCOUNT_NOT_FOUND`, `USER_DISABLED`, `INVITATION_PENDING`, `GOOGLE_CANCELLED`, `GOOGLE_FAILED`, `GOOGLE_UNAVAILABLE`).
+
+## Correos (HU-02)
+
+En local los correos van a **Mailpit**, que levanta `npm run db:up` junto con la base: abrí http://localhost:8025 para ver lo que manda el back (por ejemplo, la invitación con el botón "Aceptar invitación"). No sale nada de tu máquina.
+
+- `SMTP_URL=smtp://localhost:1025` en `.env` lo activa. Si la dejás vacía, los correos no se mandan: quedan en memoria y se registra una línea en el log (así corre el CI).
+- El proveedor real para prueba y producción todavía no está elegido: va a ser otro SMTP en la misma variable, sin cambiar código.
