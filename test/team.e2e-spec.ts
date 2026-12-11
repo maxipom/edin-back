@@ -8,6 +8,7 @@ import { configureApp } from '../src/app.setup.js';
 import { MailSender } from '../src/mail/mail-sender.js';
 import { MemoryMailSender } from '../src/mail/memory-mail-sender.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { acceptCurrentTerms } from './terms.js';
 
 // Needs the database running (`npm run db:up`), migrated, and a valid .env.
 // Uses its own users (e2e-team-*@edin.test, e2e-invited-*@edin.test). Emails
@@ -52,6 +53,7 @@ describe('Team · invite member (e2e)', () => {
       update: {},
       create: { userId: user.id, roleId },
     });
+    await acceptCurrentTerms(prisma, user.id);
   }
 
   async function loginCookie(email: string): Promise<string> {

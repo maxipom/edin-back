@@ -7,6 +7,7 @@ import { configureApp } from '../src/app.setup.js';
 import { MailSender } from '../src/mail/mail-sender.js';
 import { MemoryMailSender } from '../src/mail/memory-mail-sender.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { acceptCurrentTerms } from './terms.js';
 
 // Rate limits (src/throttling). The rest of the suite runs with them off
 // (vitest.config.e2e.ts); this file turns them on for its own app.
@@ -44,6 +45,7 @@ describe('Rate limits (e2e)', () => {
       update: {},
       create: { userId: user.id, roleId },
     });
+    await acceptCurrentTerms(prisma, user.id);
   }
 
   async function loginCookie(email: string): Promise<string> {
