@@ -56,6 +56,13 @@ const envSchema = z
     GOOGLE_CALLBACK_URL: z
       .url({ protocol: /^https?$/ })
       .default('http://localhost:3000/auth/google/callback'),
+    /**
+     * SMTP server for outgoing email, e.g. smtp://localhost:1025 (Mailpit,
+     * see docker-compose.yml). Without it, emails are kept in memory and
+     * logged, never sent. A real provider is a decision still pending.
+     */
+    SMTP_URL: optionalString,
+    MAIL_FROM: z.string().min(1).default('EDIN <no-responder@edin.com.ar>'),
   })
   .refine((env) => !env.GOOGLE_CLIENT_ID === !env.GOOGLE_CLIENT_SECRET, {
     message: 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET go together',

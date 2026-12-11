@@ -33,12 +33,21 @@ const ROLES = [
   { name: 'Terapeuta', priority: 3, homePath: '/my-patients' },
 ] as const;
 
+// Initial clinical areas (HU-02). Data, so in Spanish.
+const AREAS = [
+  'Psicología',
+  'Psicopedagogía',
+  'Neurocognitiva',
+  'Orientación familiar',
+] as const;
+
 const USERS: {
   email: string;
   firstName: string;
   lastName: string;
   status: UserStatus;
   roles: string[];
+  areas?: string[];
 }[] = [
   {
     email: 'direccion@edin.test',
@@ -53,6 +62,7 @@ const USERS: {
     lastName: 'Ríos',
     status: 'ACTIVE',
     roles: ['Terapeuta'],
+    areas: ['Psicología'],
   },
   {
     email: 'deshabilitado@edin.test',
@@ -81,6 +91,16 @@ async function main() {
     roleIds.set(role.name, id);
   }
 
+  const areaIds = new Map<string, string>();
+  for (const name of AREAS) {
+    const { id } = await prisma.area.upsert({
+      where: { name },
+      update: {},
+      create: { name },
+    });
+    areaIds.set(name, id);
+  }
+
   const passwordHash = await argon2.hash(PASSWORD);
   for (const u of USERS) {
     const access = {
@@ -106,6 +126,15 @@ async function main() {
         where: { userId_roleId: { userId: user.id, roleId } },
         update: {},
         create: { userId: user.id, roleId },
+      });
+    }
+    for (const areaName of u.areas ?? []) {
+      const areaId = areaIds.get(areaName);
+      if (!areaId) throw new Error(`Unknown area: ${areaName}`);
+      await prisma.userArea.upsert({
+        where: { userId_areaId: { userId: user.id, areaId } },
+        update: {},
+        create: { userId: user.id, areaId },
       });
     }
     console.log(`✔ ${u.email} (${u.status.toLowerCase()})`);

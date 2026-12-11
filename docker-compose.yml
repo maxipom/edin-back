@@ -18,5 +18,15 @@ services:
       timeout: 3s
       retries: 10
 
+  # Catches every email the backend sends and shows it at
+  # http://localhost:8025. Nothing leaves your machine.
+  mail:
+    image: axllent/mailpit:v1.34
+    container_name: edin-mail
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:1025:1025' # SMTP, only reachable from this machine
+      - '127.0.0.1:8025:8025' # web UI
+
 volumes:
   edin-db-data:

@@ -26,8 +26,9 @@ model Person {
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
-  user       User?
-  activities ActivityLog[]
+  user              User?
+  activities        ActivityLog[]
+  invitationsIssued Invitation[]
 
   @@map("person")
 }
@@ -57,9 +58,11 @@ model User {
   createdAt        DateTime   @default(now()) @map("created_at")
   updatedAt        DateTime   @updatedAt @map("updated_at")
 
-  person   Person     @relation(fields: [personId], references: [id])
-  roles    UserRole[]
-  sessions Session[]
+  person      Person       @relation(fields: [personId], references: [id])
+  roles       UserRole[]
+  areas       UserArea[]
+  sessions    Session[]
+  invitations Invitation[]
 
   // "user" is a reserved word in PostgreSQL (`SELECT * FROM user` returns
   // the current DB user), so the table is called app_user.
@@ -118,6 +121,56 @@ model Session {
   @@map("session")
 }
 
+/// Clinical area (Psicología, Psicopedagogía…). Only for members who see
+/// patients; a clinical record belongs to one of its therapist's areas.
+/// Initial list from the seed; editable later with "Manage areas" (HU-13).
+model Area {
+  id     String  @id @default(uuid()) @db.Uuid
+  name   String  @unique
+  /// Soft delete (ADR-005): an inactive area isn't offered for new members.
+  active Boolean @default(true)
+
+  users UserArea[]
+
+  @@map("area")
+}
+
+model UserArea {
+  userId String @map("user_id") @db.Uuid
+  areaId String @map("area_id") @db.Uuid
+
+  user User @relation(fields: [userId], references: [id])
+  area Area @relation(fields: [areaId], references: [id])
+
+  @@id([userId, areaId])
+  @@map("user_area")
+}
+
+/// Invitation link sent by email (HU-02). Every resend creates a new row and
+/// supersedes the previous one, so the history stays and only the latest
+/// link works. The link carries a random token; only its SHA-256 hash is
+/// stored, as with sessions.
+model Invitation {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  tokenHash    String    @unique @map("token_hash")
+  /// Who sent it (Dirección).
+  invitedById  String    @map("invited_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at")
+  /// 7 days after creation (HU-02, criterion 10).
+  expiresAt    DateTime  @map("expires_at")
+  /// Set when the person completes their first login with it (HU-03).
+  usedAt       DateTime? @map("used_at")
+  /// Set when a resend replaces it (HU-02, criterion 11).
+  supersededAt DateTime? @map("superseded_at")
+
+  user      User   @relation(fields: [userId], references: [id])
+  invitedBy Person @relation(fields: [invitedById], references: [id])
+
+  @@index([userId])
+  @@map("invitation")
+}
+
 // ── Audit ───────────────────────────────────────────────────────────────
 
 /// Activity log (ADR-004, HU-01 criterion 14). Append-only.
@@ -126,7 +179,7 @@ model ActivityLog {
   /// Null when nobody was identified (e.g. an attempt with an unknown email).
   actorId    String?  @map("actor_id") @db.Uuid
   occurredAt DateTime @default(now()) @map("occurred_at")
-  /// login, logout, login_failed…
+  /// login, logout, login_failed, invitation_sent, invitation_resent…
   action     String
   entity     String
   entityId   String?  @map("entity_id") @db.Uuid
