@@ -63,11 +63,37 @@ const envSchema = z
      */
     SMTP_URL: optionalString,
     MAIL_FROM: z.string().min(1).default('EDIN <no-responder@edin.com.ar>'),
+    /**
+     * Request rate limits (see src/throttling). Only the e2e suite turns them
+     * off, because it signs in many times per minute from the same IP. They
+     * can't be turned off in production.
+     */
+    RATE_LIMIT_ENABLED: z.stringbool().default(true),
+    /**
+     * How many proxies sit in front of the backend (the hosting's load
+     * balancer counts as 1). Express uses it to take the client's real IP
+     * from X-Forwarded-For; without it every request looks like it comes
+     * from the proxy, and the per-IP limits would lock out the whole team
+     * at once. 0 = no proxy (local). Required in production.
+     */
+    TRUST_PROXY: z.coerce.number().int().min(0).optional(),
   })
   .refine((env) => !env.GOOGLE_CLIENT_ID === !env.GOOGLE_CLIENT_SECRET, {
     message: 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET go together',
     path: ['GOOGLE_CLIENT_SECRET'],
-  });
+  })
+  .refine((env) => env.RATE_LIMIT_ENABLED || env.NODE_ENV !== 'production', {
+    message: 'Rate limits cannot be turned off in production',
+    path: ['RATE_LIMIT_ENABLED'],
+  })
+  .refine(
+    (env) => env.TRUST_PROXY !== undefined || env.NODE_ENV !== 'production',
+    {
+      message:
+        'Set TRUST_PROXY in production (1 behind the hosting proxy, 0 without one)',
+      path: ['TRUST_PROXY'],
+    },
+  );
 
 export type Env = z.infer<typeof envSchema>;
 

@@ -19,6 +19,7 @@ import {
   type InviteMemberInput,
   inviteMemberSchema,
 } from './team.schemas.js';
+import { InvitationRateLimit } from '../throttling/rate-limits.js';
 import { type Member, type Option, TeamService } from './team.service.js';
 
 /** "Gestión de equipo" module (ADR-001). */
@@ -49,6 +50,7 @@ export class TeamController {
    */
   @Post('invitations')
   @RequirePermission('team.invite')
+  @InvitationRateLimit()
   invite(
     @Body({ schema: inviteMemberSchema, pipes: [fieldValidationPipe] })
     body: InviteMemberInput,
@@ -62,6 +64,7 @@ export class TeamController {
   @Post('members/:userId/invitation')
   @HttpCode(200)
   @RequirePermission('team.invite')
+  @InvitationRateLimit()
   resend(
     @Param('userId', new ParseUUIDPipe()) userId: string,
     @CurrentSession() session: ValidSession,

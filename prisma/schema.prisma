@@ -187,7 +187,8 @@ model ActivityLog {
   outcome    String
   ip         String?
   userAgent  String?  @map("user_agent")
-  /// Extra details as text (e.g. the attempted email or the rejection reason).
+  /// Extra details as text (e.g. the rejection reason, or an unknown email
+  /// masked as "ma***@gmail.com").
   details    String?
 
   actor Person? @relation(fields: [actorId], references: [id])

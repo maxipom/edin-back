@@ -22,6 +22,7 @@ import { originOf } from './request-origin.js';
 import { SESSION_COOKIE, sessionCookieOptions } from './session-cookie.js';
 import type { SessionUser } from './session-user.js';
 import { SessionsService, type ValidSession } from './sessions.service.js';
+import { LoginRateLimit } from '../throttling/rate-limits.js';
 
 interface SessionResponse {
   user: SessionUser;
@@ -49,6 +50,7 @@ export class AuthController {
    * `req.user` is the user. We open the session and send the cookie.
    */
   @Public()
+  @LoginRateLimit()
   @UseGuards(LocalAuthGuard)
   @Post('login')
   @HttpCode(200)

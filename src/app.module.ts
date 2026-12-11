@@ -6,6 +6,7 @@ import { HealthModule } from './health/health.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { TeamModule } from './team/team.module.js';
+import { ThrottlingModule } from './throttling/throttling.module.js';
 
 @Module({
   imports: [
@@ -14,6 +15,8 @@ import { TeamModule } from './team/team.module.js';
     HealthModule,
     MailModule,
     AuthModule,
+    // After AuthModule: see ThrottlingModule.
+    ThrottlingModule,
     TeamModule,
   ],
 })

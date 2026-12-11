@@ -285,7 +285,7 @@ describe('Google login (e2e)', () => {
         expect.arrayContaining([
           ['login', 'google'],
           ['login_failed', 'google: user disabled'],
-          ['login_failed', 'google: unknown email: stranger@gmail.com'],
+          ['login_failed', 'google: unknown email: st***@gmail.com'],
         ]),
       );
     });

@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import cookieParser from 'cookie-parser';
+import type { Express } from 'express';
 import type { Env } from './config/env.js';
 
 /**
@@ -18,6 +19,12 @@ export function configureApp(app: INestApplication): void {
     origin: config.get('CORS_ORIGINS', { infer: true }),
     credentials: true,
   });
+
+  // Real client IP behind the hosting's proxy (rate limits, activity log).
+  const proxies = config.get('TRUST_PROXY', { infer: true }) ?? 0;
+  if (proxies > 0) {
+    (app.getHttpAdapter().getInstance() as Express).set('trust proxy', proxies);
+  }
 
   // Parses the Cookie header into req.cookies (where SessionGuard looks for
   // the session).
