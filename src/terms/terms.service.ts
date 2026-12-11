@@ -49,16 +49,6 @@ export class TermsService {
     return terms;
   }
 
-  async hasAccepted(userId: string, terms: CurrentTerms): Promise<boolean> {
-    const found = await this.prisma.termsAcceptance.findUnique({
-      where: {
-        userId_termsVersionId: { userId, termsVersionId: terms.id },
-      },
-      select: { id: true },
-    });
-    return found !== null;
-  }
-
   /**
    * Records that the person accepted `version` (criterion 5: version, date and
    * time, IP and device). `version` is the one the front end showed: if the
