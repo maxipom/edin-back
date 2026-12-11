@@ -63,10 +63,20 @@ const envSchema = z
      */
     SMTP_URL: optionalString,
     MAIL_FROM: z.string().min(1).default('EDIN <no-responder@edin.com.ar>'),
+    /**
+     * Request rate limits (see src/throttling). Only the e2e suite turns them
+     * off, because it signs in many times per minute from the same IP. They
+     * can't be turned off in production.
+     */
+    RATE_LIMIT_ENABLED: z.stringbool().default(true),
   })
   .refine((env) => !env.GOOGLE_CLIENT_ID === !env.GOOGLE_CLIENT_SECRET, {
     message: 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET go together',
     path: ['GOOGLE_CLIENT_SECRET'],
+  })
+  .refine((env) => env.RATE_LIMIT_ENABLED || env.NODE_ENV !== 'production', {
+    message: 'Rate limits cannot be turned off in production',
+    path: ['RATE_LIMIT_ENABLED'],
   });
 
 export type Env = z.infer<typeof envSchema>;
