@@ -35,6 +35,7 @@ import { SmtpMailSender } from './smtp-mail-sender.js';
           return new SmtpMailSender(
             smtpUrl,
             config.get('MAIL_FROM', { infer: true }),
+            config.get('NODE_ENV', { infer: true }) === 'production',
           );
         }
         // Fine for CI and local work without Mailpit, but a deployed test
