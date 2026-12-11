@@ -48,7 +48,7 @@ Si la base está apagada, `/health` responde **503** con `"database": { "status"
 | `npm run db:migrate` | Crea y aplica migraciones a partir de `prisma/schema.prisma` |
 | `npm run db:studio` | Abre Prisma Studio para mirar la base |
 | `npm test` | Tests unitarios (Vitest) |
-| `npm run test:e2e` | Tests end to end (necesitan la base levantada) |
+| `npm run test:e2e` | Tests end to end (necesitan Postgres levantado; usan su propia base `edin_test`) |
 | `npm run lint` / `npm run typecheck` / `npm run format` | Calidad de código |
 
 ## Estructura

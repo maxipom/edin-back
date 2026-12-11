@@ -9,7 +9,12 @@ import type { Env } from '../config/env.js';
 import type { SessionEndReason } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuthError } from './auth-error.js';
-import { type SessionUser, toSessionUser } from './session-user.js';
+import {
+  SESSION_USER_INCLUDE,
+  type SessionUser,
+  toSessionUser,
+} from './session-user.js';
+import { TermsService } from '../terms/terms.service.js';
 
 /** Minimum interval between `lastActivityAt` updates (avoids one UPDATE per request). */
 const ACTIVITY_REFRESH_MS = 60_000;
@@ -31,6 +36,7 @@ export class SessionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly activityLog: ActivityLogService,
+    private readonly terms: TermsService,
     config: ConfigService<Env, true>,
   ) {
     this.idleTimeoutMs =
@@ -59,6 +65,28 @@ export class SessionsService {
   }
 
   /**
+   * Opens a session for a login and records it in the activity log (both
+   * login methods and the first login, HU-03). Returns the cookie token.
+   */
+  async start(
+    user: SessionUser,
+    method: 'email and password' | 'google' | 'first login',
+    origin: RequestOrigin,
+  ): Promise<string> {
+    const { token, sessionId } = await this.open(user.id, origin);
+    await this.activityLog.record({
+      actorId: user.personId,
+      action: 'login',
+      entity: 'Session',
+      entityId: sessionId,
+      outcome: 'success',
+      details: method,
+      origin,
+    });
+    return token;
+  }
+
+  /**
    * Returns the session's user or throws AuthError. If the idle timeout has
    * passed, the session is ended and logged.
    */
@@ -66,7 +94,7 @@ export class SessionsService {
     const session = await this.prisma.session.findUnique({
       where: { tokenHash: hashToken(token) },
       include: {
-        user: { include: { person: true, roles: { include: { role: true } } } },
+        user: { include: SESSION_USER_INCLUDE },
       },
     });
     if (!session || session.endedAt) throw new AuthError('UNAUTHENTICATED');
@@ -88,7 +116,11 @@ export class SessionsService {
         data: { lastActivityAt: new Date(now) },
       });
     }
-    return { sessionId: session.id, user: toSessionUser(session.user) };
+    const terms = await this.terms.current();
+    return {
+      sessionId: session.id,
+      user: toSessionUser(session.user, terms?.id ?? null),
+    };
   }
 
   /** Ends the session (if still open) and records it in the activity log. */

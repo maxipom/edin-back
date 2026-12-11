@@ -62,9 +62,8 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Apply migrations
-        run: npx prisma migrate deploy
-
+      # The e2e setup creates the edin_test database and applies the
+      # migrations to it (test/global-setup.ts).
       - name: E2E tests
         run: npm run test:e2e
 

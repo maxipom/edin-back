@@ -10,6 +10,7 @@ import { GoogleStrategy } from './google.strategy.js';
 import { LocalStrategy } from './local.strategy.js';
 import { SessionGuard } from './session.guard.js';
 import { SessionsService } from './sessions.service.js';
+import { TermsModule } from '../terms/terms.module.js';
 
 /**
  * Creates GoogleStrategy only if the Google client is configured. A plain
@@ -34,7 +35,7 @@ const googleStrategyProvider: Provider = {
 };
 
 @Module({
-  imports: [PassportModule, ActivityLogModule],
+  imports: [PassportModule, ActivityLogModule, TermsModule],
   controllers: [AuthController],
   providers: [
     AuthService,
@@ -45,5 +46,6 @@ const googleStrategyProvider: Provider = {
     // (not just this module's). To open one up: @Public().
     { provide: APP_GUARD, useClass: SessionGuard },
   ],
+  exports: [SessionsService],
 })
 export class AuthModule {}

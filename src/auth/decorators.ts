@@ -15,6 +15,15 @@ export const IS_PUBLIC = 'isPublic';
  */
 export const Public = () => SetMetadata(IS_PUBLIC, true);
 
+export const ALLOWS_PENDING_TERMS = 'allowsPendingTerms';
+
+/**
+ * Marks an endpoint as usable before accepting the terms in force (HU-03):
+ * who am I, logging out and the terms themselves. Everything else answers
+ * 403 TERMS_PENDING until they are accepted.
+ */
+export const AllowPendingTerms = () => SetMetadata(ALLOWS_PENDING_TERMS, true);
+
 /** Injects the session validated by SessionGuard into a handler parameter. */
 export const CurrentSession = createParamDecorator(
   (_: unknown, ctx: ExecutionContext): ValidSession => {

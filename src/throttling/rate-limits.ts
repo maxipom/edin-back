@@ -56,3 +56,20 @@ type RequestWithSession = Request & { session?: ValidSession };
 function sessionTracker(req: RequestWithSession): string {
   return req.session ? `user:${req.session.user.id}` : (req.ip ?? 'unknown');
 }
+
+/**
+ * First login (HU-03): 20 requests per minute per IP across its three
+ * endpoints. They are public, and creating the password runs argon2 (slow on
+ * purpose), so a script must not be able to fire hashes or database lookups
+ * in bulk. Counted per IP, not per link: made-up links would each get a
+ * fresh counter. A person needs a handful of requests.
+ */
+export const OnboardingRateLimit = () =>
+  Throttle({
+    default: {
+      ttl: MINUTE,
+      limit: 20,
+      // One counter for the three endpoints (by default each has its own).
+      generateKey: (_ctx, tracker, name) => `onboarding:${name}:${tracker}`,
+    },
+  });

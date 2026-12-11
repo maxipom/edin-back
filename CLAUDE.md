@@ -28,7 +28,7 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - Un solo `PrismaService` (en `PrismaModule`, global). Nunca `new PrismaClient()` en otro lado.
 - Configuración con `@nestjs/config`; toda variable nueva se agrega al esquema Zod de `src/config/env.ts` y a `.env.example`. Leerlas con `ConfigService<Env, true>`, no con `process.env`.
 - Un módulo de Nest por área funcional (`src/<modulo>/`), con controller, service y DTOs.
-- Tests con Vitest (`vi.fn()`, no `jest.fn()`): unitarios al lado del código (`*.spec.ts`), e2e en `test/` (`*.e2e-spec.ts`, necesitan la base).
+- Tests con Vitest (`vi.fn()`, no `jest.fn()`): unitarios al lado del código (`*.spec.ts`), e2e en `test/` (`*.e2e-spec.ts`, necesitan Postgres levantado). Los e2e usan su propia base (`<base>_test`, la crea y migra `test/global-setup.ts`): nunca correrlos contra la de desarrollo.
 - Lint con oxlint, formato con Prettier (comillas simples, trailing commas).
 
 ## Comandos
