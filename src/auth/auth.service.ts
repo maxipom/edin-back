@@ -75,7 +75,10 @@ export class AuthService implements OnModuleInit {
 
     if (!user) {
       await argon2.verify(this.dummyHash, password);
-      return reject('INVALID_CREDENTIALS', `unknown email: ${email}`);
+      return reject(
+        'INVALID_CREDENTIALS',
+        `unknown email: ${maskEmail(email)}`,
+      );
     }
     if (user.passwordLockedAt) {
       return reject('PASSWORD_LOCKED', 'password login locked');
@@ -181,10 +184,16 @@ export class AuthService implements OnModuleInit {
     }
     if (!account.emailVerified) {
       // An unverified address could belong to someone else: never trust it.
-      return reject('GOOGLE_ACCOUNT_NOT_FOUND', `unverified email: ${email}`);
+      return reject(
+        'GOOGLE_ACCOUNT_NOT_FOUND',
+        `unverified email: ${maskEmail(email)}`,
+      );
     }
     if (!user) {
-      return reject('GOOGLE_ACCOUNT_NOT_FOUND', `unknown email: ${email}`);
+      return reject(
+        'GOOGLE_ACCOUNT_NOT_FOUND',
+        `unknown email: ${maskEmail(email)}`,
+      );
     }
     if (user.status === 'DISABLED') {
       return reject('USER_DISABLED', 'user disabled');
@@ -198,4 +207,17 @@ export class AuthService implements OnModuleInit {
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
+}
+
+/**
+ * For the activity log, an email that isn't a member's is shown only in part
+ * ("ma***@gmail.com"): enough to recognize a typo by someone on the team,
+ * without keeping a stranger's full address (personal data, Law 25.326).
+ */
+export function maskEmail(email: string): string {
+  const at = email.lastIndexOf('@');
+  if (at < 1) return '***';
+  const local = email.slice(0, at);
+  const visible = local.length > 2 ? 2 : 1;
+  return `${local.slice(0, visible)}***${email.slice(at)}`;
 }
