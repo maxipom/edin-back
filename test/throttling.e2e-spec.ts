@@ -86,14 +86,17 @@ describe('Rate limits (e2e)', () => {
     await app.close();
   });
 
-  it('allows 10 logins per minute per IP, then answers 429 RATE_LIMITED', async () => {
-    // 2 logins already happened in beforeAll; unknown emails lock no account.
-    for (let i = 0; i < 8; i++) {
-      await login(`e2e-throttle-nobody-${i}@edin.test`, 'x').expect(401);
-    }
-    const res = await login('e2e-throttle-nobody@edin.test', 'x').expect(429);
+  it('allows 10 logins per minute per IP and email, then answers 429 RATE_LIMITED', async () => {
+    // Unknown emails lock no account.
+    const email = 'e2e-throttle-nobody@edin.test';
+    for (let i = 0; i < 10; i++) await login(email, 'x').expect(401);
+    const res = await login(email, 'x').expect(429);
     expect(res.body).toMatchObject({ statusCode: 429, code: 'RATE_LIMITED' });
     expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+
+    // Someone else from the same IP (the center's office) can still sign in.
+    await login('e2e-throttle-other@edin.test', 'x').expect(401);
+    await login(` ${email.toUpperCase()} `, 'x').expect(429);
   });
 
   it('keeps only part of an unknown email in the activity log', async () => {

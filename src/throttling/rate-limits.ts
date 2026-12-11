@@ -12,12 +12,28 @@ const HOUR = 60 * MINUTE;
 export const DEFAULT_LIMIT = { ttl: MINUTE, limit: 100 };
 
 /**
- * Password login: 10 attempts per minute per IP. Adds to the lock after 5
- * wrong passwords (HU-01), which protects one account; this one also covers
- * someone trying many different emails.
+ * Password login: 10 attempts per minute per IP and email. Counted per email
+ * too because the whole center may come out through one IP: 15 people
+ * signing in at 9 a.m. must not block each other. Adds to the lock after 5
+ * wrong passwords (HU-01); the 100/min per IP limit still covers someone
+ * trying many emails.
  */
 export const LoginRateLimit = () =>
-  Throttle({ default: { ttl: MINUTE, limit: 10 } });
+  Throttle({
+    default: {
+      ttl: MINUTE,
+      limit: 10,
+      getTracker: (req: Record<string, unknown>) =>
+        loginTracker(req as unknown as Request),
+    },
+  });
+
+function loginTracker(req: Request): string {
+  const body = req.body as { email?: unknown } | undefined;
+  const email =
+    typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+  return `${req.ip ?? 'unknown'}:${email}`;
+}
 
 /**
  * Sending invitations (new or resent): 20 per hour per signed-in person,
