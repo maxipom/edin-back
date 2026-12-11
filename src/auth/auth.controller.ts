@@ -12,7 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 import { ActivityLogService } from '../activity-log/activity-log.service.js';
 import type { Env } from '../config/env.js';
-import { CurrentSession, Public } from './decorators.js';
+import { AllowPendingTerms, CurrentSession, Public } from './decorators.js';
 import {
   GoogleAuthGuard,
   type GoogleAuthRequest,
@@ -20,15 +20,9 @@ import {
 import { LocalAuthGuard } from './local-auth.guard.js';
 import { originOf } from './request-origin.js';
 import { SESSION_COOKIE, sessionCookieOptions } from './session-cookie.js';
-import type { SessionUser } from './session-user.js';
+import type { SessionResponse, SessionUser } from './session-user.js';
 import { SessionsService, type ValidSession } from './sessions.service.js';
 import { LoginRateLimit } from '../throttling/rate-limits.js';
-
-interface SessionResponse {
-  user: SessionUser;
-  /** So the front end applies the same idle timeout. */
-  idleMinutes: number;
-}
 
 @Controller('auth')
 export class AuthController {
@@ -117,6 +111,7 @@ export class AuthController {
    * copied the cookie) and tells the browser to delete the cookie.
    */
   @Post('logout')
+  @AllowPendingTerms()
   @HttpCode(204)
   async logout(
     @CurrentSession() session: ValidSession,
@@ -131,6 +126,7 @@ export class AuthController {
 
   /** GET /auth/me → who is logged in (401 if there is no valid session). */
   @Get('me')
+  @AllowPendingTerms()
   me(@CurrentSession() session: ValidSession): SessionResponse {
     return { user: session.user, idleMinutes: this.sessions.idleMinutes };
   }
@@ -142,17 +138,7 @@ export class AuthController {
     req: Request,
     res: Response,
   ): Promise<void> {
-    const origin = originOf(req);
-    const { token, sessionId } = await this.sessions.open(user.id, origin);
-    await this.activityLog.record({
-      actorId: user.personId,
-      action: 'login',
-      entity: 'Session',
-      entityId: sessionId,
-      outcome: 'success',
-      details: method,
-      origin,
-    });
+    const token = await this.sessions.start(user, method, originOf(req));
     res.cookie(SESSION_COOKIE, token, sessionCookieOptions(this.production));
   }
 

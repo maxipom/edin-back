@@ -6,7 +6,12 @@ import {
 } from '../activity-log/activity-log.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuthError, type AuthErrorCode } from './auth-error.js';
-import { type SessionUser, toSessionUser } from './session-user.js';
+import {
+  SESSION_USER_INCLUDE,
+  type SessionUser,
+  toSessionUser,
+} from './session-user.js';
+import { TermsService } from '../terms/terms.service.js';
 
 /** Consecutive failed attempts that lock password login (HU-01, criterion 5). */
 export const MAX_FAILED_ATTEMPTS = 5;
@@ -40,6 +45,7 @@ export class AuthService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly activityLog: ActivityLogService,
+    private readonly terms: TermsService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -54,7 +60,7 @@ export class AuthService implements OnModuleInit {
     const email = normalizeEmail(rawEmail);
     const user = await this.prisma.user.findUnique({
       where: { email },
-      include: { person: true, roles: { include: { role: true } } },
+      include: SESSION_USER_INCLUDE,
     });
 
     const reject = async (
@@ -133,7 +139,7 @@ export class AuthService implements OnModuleInit {
         data: { passwordHash: await argon2.hash(password) },
       });
     }
-    return toSessionUser(user);
+    return toSessionUser(user, (await this.terms.current())?.id ?? null);
   }
 
   /**
@@ -159,7 +165,7 @@ export class AuthService implements OnModuleInit {
       email && account.emailVerified
         ? await this.prisma.user.findUnique({
             where: { email },
-            include: { person: true, roles: { include: { role: true } } },
+            include: SESSION_USER_INCLUDE,
           })
         : null;
 
@@ -201,7 +207,7 @@ export class AuthService implements OnModuleInit {
     if (user.status === 'INVITATION_PENDING') {
       return reject('INVITATION_PENDING', 'invitation pending');
     }
-    return toSessionUser(user);
+    return toSessionUser(user, (await this.terms.current())?.id ?? null);
   }
 }
 
