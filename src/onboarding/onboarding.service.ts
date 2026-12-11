@@ -77,8 +77,8 @@ export class OnboardingService {
     if (toSessionUser(invitation.user, terms.id).pendingTerms) {
       throw new ConflictException({
         statusCode: 409,
-        code: 'TERMS_PENDING',
-        message: 'TERMS_PENDING',
+        code: 'TERMS_STEP_MISSING',
+        message: 'TERMS_STEP_MISSING',
       });
     }
     // Hash outside the transaction: argon2 is slow on purpose.
