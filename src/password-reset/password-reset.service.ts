@@ -146,8 +146,16 @@ export class PasswordResetService {
       // Lock the user row: two clicks on "Guardar contraseña" must not both
       // pass the check below.
       await tx.$queryRaw`SELECT id FROM app_user WHERE id = ${user.id}::uuid FOR UPDATE`;
+      // Checked again under the lock: argon2 took a while, and in that time
+      // the link may have expired or the person may have been disabled.
       const stillValid = await tx.passwordReset.count({
-        where: { id: reset.id, usedAt: null, supersededAt: null },
+        where: {
+          id: reset.id,
+          usedAt: null,
+          supersededAt: null,
+          expiresAt: { gt: new Date() },
+          user: { status: 'ACTIVE' },
+        },
       });
       if (stillValid === 0) throw linkNoLongerWorks();
 
