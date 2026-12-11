@@ -10,6 +10,7 @@ function setup() {
   const prisma = {
     termsVersion: { findFirst: vi.fn().mockResolvedValue(V1) },
     termsAcceptance: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    activityLog: { count: vi.fn().mockResolvedValue(1) },
   };
   const activityLog = { record: vi.fn() };
   const service = new TermsService(
@@ -59,6 +60,18 @@ describe('TermsService', () => {
     expect(activityLog.record).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'terms_accepted', entityId: 'v1' }),
     );
+  });
+
+  it('if the log failed after saving the acceptance, the retry logs it', async () => {
+    const { service, prisma, activityLog } = setup();
+    activityLog.record.mockRejectedValueOnce(new Error('database down'));
+    await expect(service.accept(USER, V1.version, ORIGIN)).rejects.toThrow();
+
+    // The retry finds the acceptance already saved, but no log entry.
+    prisma.termsAcceptance.createMany.mockResolvedValue({ count: 0 });
+    prisma.activityLog.count.mockResolvedValue(0);
+    await service.accept(USER, V1.version, ORIGIN);
+    expect(activityLog.record).toHaveBeenCalledTimes(2);
   });
 
   it('accepting twice records and logs it once', async () => {

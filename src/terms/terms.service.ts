@@ -54,6 +54,9 @@ export class TermsService {
    * time, IP and device). `version` is the one the front end showed: if the
    * text changed in the meantime, 409 TERMS_OUTDATED, so nobody accepts a
    * text they didn't read. Accepting twice is harmless.
+   *
+   * Unlike other actions, a failed log here fails the request: accepting
+   * the terms is a signature (ADR-004), so it must end up logged.
    */
   async accept(
     user: { id: string; personId: string },
@@ -77,7 +80,19 @@ export class TermsService {
       },
       skipDuplicates: true,
     });
-    if (count === 0) return;
+    // Already accepted: log it only if that log is missing. The acceptance is
+    // saved before the log, so if logging failed (500), the retry fills the
+    // gap instead of leaving a signature without its log entry.
+    if (count === 0) {
+      const logged = await this.prisma.activityLog.count({
+        where: {
+          actorId: user.personId,
+          action: 'terms_accepted',
+          entityId: terms.id,
+        },
+      });
+      if (logged > 0) return;
+    }
     await this.activityLog.record({
       actorId: user.personId,
       action: 'terms_accepted',
