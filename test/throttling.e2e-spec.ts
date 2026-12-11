@@ -147,6 +147,17 @@ describe('Rate limits (e2e)', () => {
     expect(res.body.code).toBe('RATE_LIMITED');
   });
 
+  it('allows 5 password reset emails per hour per address, known or not', async () => {
+    const ask = (email: string) =>
+      request(app.getHttpServer()).post('/password-reset').send({ email });
+    const email = 'e2e-throttle-reset-nobody@edin.test';
+    for (let i = 0; i < 5; i++) await ask(email).expect(202);
+    const res = await ask(` ${email.toUpperCase()} `).expect(429);
+    expect(res.body.code).toBe('RATE_LIMITED');
+    // Another address has its own counter.
+    await ask('e2e-throttle-reset-other@edin.test').expect(202);
+  });
+
   it('limits any endpoint to 100 requests per minute per IP', async () => {
     for (let i = 0; i < 100; i++) {
       await request(app.getHttpServer()).get('/health').expect(200);
