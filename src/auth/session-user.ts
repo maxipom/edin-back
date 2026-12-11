@@ -4,6 +4,7 @@ import type {
   User,
   UserRole,
 } from '../generated/prisma/client.js';
+import { type Permission, permissionsOf } from './permissions.js';
 
 /** What the rest of the backend (and the front end) knows about the logged-in user. */
 export interface SessionUser {
@@ -13,6 +14,8 @@ export interface SessionUser {
   firstName: string;
   lastName: string;
   roles: string[];
+  /** Sum of the permissions of all their roles (HU-01, criterion 10). */
+  permissions: Permission[];
   /** Home page: the one for the role with the broadest scope (HU-01, criterion 11). */
   homePath: string;
 }
@@ -33,6 +36,7 @@ export function toSessionUser(user: FullUser): SessionUser {
     firstName: user.person.preferredName ?? user.person.firstName,
     lastName: user.person.lastName,
     roles: roles.map((r) => r.name),
+    permissions: permissionsOf(roles.map((r) => r.name)),
     homePath: roles[0]?.homePath ?? '/',
   };
 }
