@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'node:crypto';
 import {
+  type ActivityEvent,
   ActivityLogService,
   type RequestOrigin,
 } from '../activity-log/activity-log.service.js';
@@ -136,6 +137,7 @@ export class TeamService {
     }
 
     const token = newToken();
+    const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
     let userId: string;
     try {
       ({ id: userId } = await this.prisma.user.create({
@@ -151,7 +153,7 @@ export class TeamService {
             create: {
               tokenHash: hashToken(token),
               invitedById: inviter.personId,
-              expiresAt: new Date(Date.now() + INVITATION_TTL_MS),
+              expiresAt,
             },
           },
         },
@@ -172,7 +174,7 @@ export class TeamService {
 
     return this.sendInvitation(
       userId,
-      token,
+      { token, expiresAt },
       inviter,
       origin,
       'invitation_sent',
@@ -188,26 +190,21 @@ export class TeamService {
     inviter: SessionUser,
     origin: RequestOrigin,
   ): Promise<Member> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { status: true },
-    });
-    if (!user) {
-      throw new NotFoundException({ statusCode: 404, code: 'NOT_FOUND' });
-    }
-    if (user.status !== 'INVITATION_PENDING') {
-      throw new ConflictException({
-        statusCode: 409,
-        code: 'NOT_PENDING',
-      });
-    }
-
     const token = newToken();
+    const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
     await this.prisma.$transaction(async (tx) => {
-      // Locks the user's row until the end of the transaction: with two
-      // simultaneous resends (double click, two tabs), the second one waits
-      // here and then supersedes the first one's link, so only one works.
-      await tx.$queryRaw`SELECT id FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
+      // Locks the user's row until the end of the transaction, and reads the
+      // status only after that: with two simultaneous resends (double click,
+      // two tabs) the second one waits and supersedes the first one's link,
+      // and a person who just finished their first login is not re-invited.
+      const [locked] = await tx.$queryRaw<{ status: string }[]>`
+        SELECT status FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
+      if (!locked) {
+        throw new NotFoundException({ statusCode: 404, code: 'NOT_FOUND' });
+      }
+      if (locked.status !== 'INVITATION_PENDING') {
+        throw new ConflictException({ statusCode: 409, code: 'NOT_PENDING' });
+      }
       await tx.invitation.updateMany({
         where: { userId, usedAt: null, supersededAt: null },
         data: { supersededAt: new Date() },
@@ -217,13 +214,13 @@ export class TeamService {
           userId,
           tokenHash: hashToken(token),
           invitedById: inviter.personId,
-          expiresAt: new Date(Date.now() + INVITATION_TTL_MS),
+          expiresAt,
         },
       });
     });
     return this.sendInvitation(
       userId,
-      token,
+      { token, expiresAt },
       inviter,
       origin,
       'invitation_resent',
@@ -237,7 +234,9 @@ export class TeamService {
    */
   private async sendInvitation(
     userId: string,
-    token: string,
+    // The token and date of THIS invitation: with simultaneous resends the
+    // row read below may already show another one.
+    { token, expiresAt }: { token: string; expiresAt: Date },
     inviter: SessionUser,
     origin: RequestOrigin,
     action: 'invitation_sent' | 'invitation_resent',
@@ -255,9 +254,7 @@ export class TeamService {
           invitedBy: `${inviter.firstName} ${inviter.lastName}`,
           roles: member.roles,
           areas: member.areas,
-          expiresAt: member.invitation
-            ? new Date(member.invitation.expiresAt)
-            : new Date(Date.now() + INVITATION_TTL_MS),
+          expiresAt,
           link: new URL(`/invitation/${token}`, this.frontendUrl).toString(),
           logoUrl: new URL(
             '/images/logo-edin.png',
@@ -273,7 +270,7 @@ export class TeamService {
       this.logger.error(
         `Could not send the invitation email to user ${userId} (${kind}, code ${code})`,
       );
-      await this.activityLog.record({
+      await this.recordSafely({
         actorId: inviter.personId,
         action,
         entity: 'User',
@@ -288,7 +285,7 @@ export class TeamService {
         member,
       });
     }
-    await this.activityLog.record({
+    await this.recordSafely({
       actorId: inviter.personId,
       action,
       entity: 'User',
@@ -297,6 +294,22 @@ export class TeamService {
       origin,
     });
     return member;
+  }
+
+  /**
+   * The email already went out (or already failed): if the activity log
+   * can't be written, answering an error would make Dirección resend and
+   * kill the link that just arrived. It's logged loudly (ids only) instead.
+   */
+  private async recordSafely(event: ActivityEvent): Promise<void> {
+    try {
+      await this.activityLog.record(event);
+    } catch (err) {
+      const kind = err instanceof Error ? err.name : typeof err;
+      this.logger.error(
+        `Could not write ${event.action} (${event.outcome}) for user ${event.entityId ?? '-'} to the activity log (${kind})`,
+      );
+    }
   }
 }
 
