@@ -26,6 +26,9 @@ import {
 /** The link works for 1 hour (HU-04, criterion 6). */
 export const RESET_TTL_MS = 60 * 60 * 1000;
 
+/** A new link can be issued 60 s after the previous one (HU-04, criterion 5). */
+export const RESEND_AFTER_MS = 60 * 1000;
+
 /** Reset tokens are 32 random bytes in base64url, like invitations. */
 const TOKEN_FORMAT = /^[\w-]{43}$/;
 
@@ -96,7 +99,9 @@ export class PasswordResetService {
 
   /**
    * From the signing modal (criterion 3): the link goes to the signed-in
-   * person's own email. Returns it masked for the notice.
+   * person's own email. Returns it masked for the notice. No passwordHash
+   * check here: every active account has a password, Google users too,
+   * because the first login (HU-03) creates it for signing (criterion 13).
    */
   async requestForUser(
     userId: string,
@@ -212,10 +217,22 @@ export class PasswordResetService {
   ): Promise<void> {
     try {
       const token = randomBytes(32).toString('base64url');
-      await this.prisma.$transaction(async (tx) => {
+      const issued = await this.prisma.$transaction(async (tx) => {
         // Lock the user row: two requests at the same time must not both
         // supersede "the previous link" and leave two links working.
         await tx.$queryRaw`SELECT id FROM app_user WHERE id = ${user.id}::uuid FOR UPDATE`;
+        // A link sent less than a minute ago stays: someone who knows the
+        // address can't keep killing the link that just arrived. Matches
+        // the 60 s before "Reenviar correo" turns on.
+        const recent = await tx.passwordReset.count({
+          where: {
+            userId: user.id,
+            usedAt: null,
+            supersededAt: null,
+            createdAt: { gt: new Date(Date.now() - RESEND_AFTER_MS) },
+          },
+        });
+        if (recent > 0) return false;
         await tx.passwordReset.updateMany({
           where: { userId: user.id, usedAt: null, supersededAt: null },
           data: { supersededAt: new Date() },
@@ -227,7 +244,20 @@ export class PasswordResetService {
             expiresAt: new Date(Date.now() + RESET_TTL_MS),
           },
         });
+        return true;
       });
+      if (!issued) {
+        await this.recordSafely({
+          actorId: user.personId,
+          action: 'password_reset_requested',
+          entity: 'User',
+          entityId: user.id,
+          outcome: 'denied',
+          details: 'no email sent: link sent less than a minute ago',
+          origin,
+        });
+        return;
+      }
       const sent = await this.sendSafely(
         user.id,
         passwordResetEmail({

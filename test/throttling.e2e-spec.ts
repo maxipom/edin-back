@@ -58,6 +58,8 @@ describe('Rate limits (e2e)', () => {
     // ConfigModule reads the environment when app.module.js is first
     // imported, so set the variable first and import it afterwards.
     vi.stubEnv('RATE_LIMIT_ENABLED', 'true');
+    // So the tests can come from several IPs (X-Forwarded-For).
+    vi.stubEnv('TRUST_PROXY', '1');
     const { AppModule } = await import('../src/app.module.js');
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(MailSender)
@@ -147,38 +149,44 @@ describe('Rate limits (e2e)', () => {
     expect(res.body.code).toBe('RATE_LIMITED');
   });
 
-  it('allows 5 password reset emails per hour per address, known or not', async () => {
-    const ask = (email: string) =>
-      request(app.getHttpServer()).post('/password-reset').send({ email });
+  it('allows 5 password reset requests per hour per IP and address', async () => {
+    const ask = (email: string, ip = '10.0.0.1') =>
+      request(app.getHttpServer())
+        .post('/password-reset')
+        .set('X-Forwarded-For', ip)
+        .send({ email });
     const email = 'e2e-throttle-reset-nobody@edin.test';
     for (let i = 0; i < 5; i++) await ask(email).expect(202);
     const res = await ask(` ${email.toUpperCase()} `).expect(429);
     expect(res.body.code).toBe('RATE_LIMITED');
-    // Another address has its own counter.
+    // Another address, or the same one from another connection, has its
+    // own counter: someone else can't use up the person's quota.
     await ask('e2e-throttle-reset-other@edin.test').expect(202);
+    await ask(email, '10.0.0.2').expect(202);
     // A request without an email is counted by IP, not in a shared bucket
     // that would block everybody.
     await request(app.getHttpServer())
       .post('/password-reset')
+      .set('X-Forwarded-For', '10.0.0.3')
       .send({})
       .expect(400);
   });
 
   it('counts the signing modal request with the same address', async () => {
-    const cookie = therapistCookie;
-    const email = THERAPIST;
     const ask = () =>
-      request(app.getHttpServer()).post('/password-reset').send({ email });
+      request(app.getHttpServer())
+        .post('/password-reset')
+        .set('X-Forwarded-For', '10.0.0.4')
+        .send({ email: THERAPIST });
+    const fromModal = () =>
+      request(app.getHttpServer())
+        .post('/password-reset/me')
+        .set('X-Forwarded-For', '10.0.0.4')
+        .set('Cookie', therapistCookie);
     for (let i = 0; i < 4; i++) await ask().expect(202);
-    await request(app.getHttpServer())
-      .post('/password-reset/me')
-      .set('Cookie', cookie)
-      .expect(202);
+    await fromModal().expect(202);
     await ask().expect(429);
-    await request(app.getHttpServer())
-      .post('/password-reset/me')
-      .set('Cookie', cookie)
-      .expect(429);
+    await fromModal().expect(429);
   });
 
   it('limits any endpoint to 100 requests per minute per IP', async () => {

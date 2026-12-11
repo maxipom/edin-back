@@ -78,6 +78,11 @@ describe('Password reset (e2e)', () => {
 
   /** Asks for a link and returns its token. */
   async function linkFor(email: string): Promise<string> {
+    // As if the minute before "Reenviar correo" had passed.
+    await prisma.passwordReset.updateMany({
+      where: { user: { email } },
+      data: { createdAt: new Date(Date.now() - 2 * 60_000) },
+    });
     const before = mail.sent.filter((m) => m.to === email).length;
     await ask(email).expect(202);
     const sent = await mailsTo(email, before + 1);
@@ -160,8 +165,7 @@ describe('Password reset (e2e)', () => {
   it('leaves a single working link when two requests arrive together (criterion 5)', async () => {
     const { email, userId } = await member();
     await Promise.all([ask(email).expect(202), ask(email).expect(202)]);
-    await mailsTo(email, 2);
-    // Wait until both are logged: by then both links were created.
+    // Wait until both are logged: by then both were handled.
     for (let i = 0; i < 50; i++) {
       const logged = await prisma.activityLog.count({
         where: { action: 'password_reset_requested', entityId: userId },
@@ -173,6 +177,21 @@ describe('Password reset (e2e)', () => {
       where: { userId, usedAt: null, supersededAt: null },
     });
     expect(live).toBe(1);
+    expect(await mailsTo(email)).toHaveLength(1);
+  });
+
+  it("doesn't replace a link sent less than a minute ago", async () => {
+    const { email, userId } = await member();
+    await ask(email).expect(202);
+    const [first] = await mailsTo(email);
+    await ask(email).expect(202);
+    await logEntry({
+      action: 'password_reset_requested',
+      entityId: userId,
+      details: 'no email sent: link sent less than a minute ago',
+    });
+    expect(mail.sent.filter((m) => m.to === email)).toHaveLength(1);
+    await view(tokenIn(first!.text)).expect(200);
   });
 
   it('logs a failed email without telling the person (mail server down)', async () => {
@@ -254,6 +273,17 @@ describe('Password reset (e2e)', () => {
     await save(token, NEW_PASSWORD, here).expect(200, { signedIn: true });
     await http().get('/auth/me').set('Cookie', here).expect(200);
     await http().get('/auth/me').set('Cookie', elsewhere).expect(401);
+  });
+
+  it('treats an expired session in this browser as signed out', async () => {
+    const { email, userId } = await member();
+    const here = cookieOf(await login(email, OLD_PASSWORD).expect(200));
+    await prisma.session.updateMany({
+      where: { userId },
+      data: { lastActivityAt: new Date(Date.now() - 24 * 60 * 60_000) },
+    });
+    const token = await linkFor(email);
+    await save(token, NEW_PASSWORD, here).expect(200, { signedIn: false });
   });
 
   it("doesn't keep someone else's session open in this browser", async () => {

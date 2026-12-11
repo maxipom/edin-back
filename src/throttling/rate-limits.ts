@@ -75,12 +75,14 @@ export const OnboardingRateLimit = () =>
   });
 
 /**
- * "Forgot my password" requests (HU-04, criterion 5): 5 emails per hour per
- * address. Counted per address, not per IP, because what it protects is the
- * person's inbox. It counts before looking the email up, so the 429 shows up
- * the same for addresses that aren't in EDIN and reveals nothing. The
- * request from the signing modal shares the counter (keyed by the
- * signed-in person's email).
+ * "Forgot my password" requests (HU-04, criterion 5): 5 per hour per IP and
+ * address, like the login. Per address so the person's inbox is protected,
+ * and per IP too so someone else asking for her address can't use up her
+ * quota. On top of this the service sends at most one link a minute per
+ * account. It counts before looking the email up, so the 429 shows up the
+ * same for addresses that aren't in EDIN and reveals nothing. The request
+ * from the signing modal shares the counter (keyed by the signed-in
+ * person's email).
  */
 export const PasswordResetRequestRateLimit = () =>
   Throttle({
@@ -95,13 +97,14 @@ export const PasswordResetRequestRateLimit = () =>
   });
 
 function resetEmailTracker(req: RequestWithSession): string {
-  if (req.session) return `email:${req.session.user.email}`;
+  const ip = req.ip ?? 'unknown';
+  if (req.session) return `${ip}:email:${req.session.user.email}`;
   const body = req.body as { email?: unknown } | undefined;
   const email =
     typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
-  // No email (malformed request): count it by IP, never in one bucket
+  // No email (malformed request): counted by IP alone, never in one bucket
   // shared by everybody.
-  return email ? `email:${email}` : `ip:${req.ip ?? 'unknown'}`;
+  return email ? `${ip}:email:${email}` : `ip:${ip}`;
 }
 
 /**

@@ -105,7 +105,11 @@ export class PasswordResetController {
     );
   }
 
-  /** The session in this browser, if any and still valid (the route is public). */
+  /**
+   * The session in this browser, if any and still valid (the route is
+   * public). Same check as SessionGuard: an idle session found here is
+   * ended and logged, as it would be on any other request.
+   */
   private async currentSession(req: Request): Promise<ValidSession | null> {
     const cookies = req.cookies as Record<string, string | undefined>;
     const token = cookies[SESSION_COOKIE];
