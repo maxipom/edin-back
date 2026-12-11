@@ -15,9 +15,8 @@ import { DEFAULT_LIMIT } from './rate-limits.js';
  * the per-person limits need the session that SessionGuard leaves on the
  * request.
  *
- * Counted per IP (req.ip). Behind the hosting's proxy, Express needs
- * `trust proxy` so req.ip is the client's and not the proxy's: set it up
- * with the deploy.
+ * Counted per IP (req.ip). Behind the hosting's proxy that is the client's
+ * IP only with TRUST_PROXY set (see app.setup.ts); production requires it.
  */
 @Module({
   imports: [
