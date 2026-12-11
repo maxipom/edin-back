@@ -53,7 +53,11 @@ export class PermissionGuard implements CanActivate {
       REQUIRED_PERMISSION,
       [ctx.getHandler(), ctx.getClass()],
     );
-    if (!required) return true;
+    // Fails closed: an endpoint behind this guard without @RequirePermission
+    // is a mistake, and with health data it's safer to deny than to allow.
+    if (!required) {
+      throw new ForbiddenException({ statusCode: 403, code: 'FORBIDDEN' });
+    }
     const req = ctx
       .switchToHttp()
       .getRequest<Request & { session?: ValidSession }>();
