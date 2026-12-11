@@ -56,3 +56,24 @@ type RequestWithSession = Request & { session?: ValidSession };
 function sessionTracker(req: RequestWithSession): string {
   return req.session ? `user:${req.session.user.id}` : (req.ip ?? 'unknown');
 }
+
+/**
+ * First login steps (HU-03): 10 per minute per invitation link. These
+ * endpoints are public and creating the password runs argon2 (slow on
+ * purpose), so a script holding a valid link must not be able to fire
+ * hashes in bulk. A person needs two or three tries at most.
+ */
+export const OnboardingRateLimit = () =>
+  Throttle({
+    default: {
+      ttl: MINUTE,
+      limit: 10,
+      getTracker: (req: Record<string, unknown>) =>
+        invitationTracker(req as unknown as Request),
+    },
+  });
+
+function invitationTracker(req: Request): string {
+  const token = req.params['token'];
+  return `invitation:${typeof token === 'string' ? token : (req.ip ?? 'unknown')}`;
+}

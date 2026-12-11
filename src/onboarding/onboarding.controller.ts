@@ -20,6 +20,7 @@ import type { SessionResponse } from '../auth/session-user.js';
 import { SessionsService } from '../auth/sessions.service.js';
 import { fieldValidationPipe } from '../common/field-validation.pipe.js';
 import type { Env } from '../config/env.js';
+import { OnboardingRateLimit } from '../throttling/rate-limits.js';
 import {
   type AcceptTermsInput,
   acceptTermsSchema,
@@ -61,6 +62,7 @@ export class OnboardingController {
   /** POST /invitations/:token/terms { version } → { step: "password" } */
   @Post('terms')
   @HttpCode(200)
+  @OnboardingRateLimit()
   acceptTerms(
     @Param('token') token: string,
     @Body({ schema: acceptTermsSchema, pipes: [fieldValidationPipe] })
@@ -73,10 +75,12 @@ export class OnboardingController {
   /**
    * POST /invitations/:token/password { password }
    * 200 → the session, already open (cookie set): the person goes straight
-   * to their home page (criterion 10). 409 TERMS_PENDING if step 1 is missing.
+   * to their home page (criterion 10). 409 TERMS_STEP_MISSING if step 1 is missing
+   * (not TERMS_PENDING: that one is the 403 for a signed-in person).
    */
   @Post('password')
   @HttpCode(200)
+  @OnboardingRateLimit()
   async createPassword(
     @Param('token') token: string,
     @Body({ schema: createPasswordSchema, pipes: [fieldValidationPipe] })
