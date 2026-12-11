@@ -56,12 +56,22 @@ export class PasswordResetService {
   }
 
   /**
-   * From the login screen (criteria 2 and 4). Always resolves the same way:
-   * whether the email belongs to someone is never revealed. Only active
+   * From the login screen (criteria 2 and 4). Returns right away, before
+   * even looking the email up: whether it belongs to someone is never
+   * revealed, not by the answer and not by how long it takes. Only active
    * accounts with a password get the email; for the rest it is only logged.
    */
-  async requestByEmail(rawEmail: string, origin: RequestOrigin): Promise<void> {
-    const email = normalizeEmail(rawEmail);
+  requestByEmail(rawEmail: string, origin: RequestOrigin): void {
+    void this.handleRequest(normalizeEmail(rawEmail), origin).catch(
+      (err: unknown) =>
+        this.logError('Could not handle a password reset request', err),
+    );
+  }
+
+  private async handleRequest(
+    email: string,
+    origin: RequestOrigin,
+  ): Promise<void> {
     const user = await this.prisma.user.findUnique({
       where: { email },
       include: userInclude,
@@ -81,9 +91,7 @@ export class PasswordResetService {
       });
       return;
     }
-    // Not awaited: sending takes a while, and waiting only when the account
-    // exists would let response times reveal which accounts do.
-    void this.issue(user, origin);
+    await this.issue(user, origin);
   }
 
   /**
@@ -194,47 +202,49 @@ export class PasswordResetService {
     user: UserWithPerson,
     origin: RequestOrigin,
   ): Promise<void> {
-    const token = randomBytes(32).toString('base64url');
     try {
-      await this.prisma.$transaction([
-        this.prisma.passwordReset.updateMany({
+      const token = randomBytes(32).toString('base64url');
+      await this.prisma.$transaction(async (tx) => {
+        // Lock the user row: two requests at the same time must not both
+        // supersede "the previous link" and leave two links working.
+        await tx.$queryRaw`SELECT id FROM app_user WHERE id = ${user.id}::uuid FOR UPDATE`;
+        await tx.passwordReset.updateMany({
           where: { userId: user.id, usedAt: null, supersededAt: null },
           data: { supersededAt: new Date() },
-        }),
-        this.prisma.passwordReset.create({
+        });
+        await tx.passwordReset.create({
           data: {
             userId: user.id,
             tokenHash: hashToken(token),
             expiresAt: new Date(Date.now() + RESET_TTL_MS),
           },
+        });
+      });
+      const sent = await this.sendSafely(
+        user.id,
+        passwordResetEmail({
+          to: user.email,
+          firstName: firstNameOf(user),
+          link: this.frontend(`/reset-password/${token}`),
+          logoUrl: this.frontend('/images/logo-edin.png'),
         }),
-      ]);
+        'password reset',
+      );
+      await this.recordSafely({
+        actorId: user.personId,
+        action: 'password_reset_requested',
+        entity: 'User',
+        entityId: user.id,
+        outcome: sent ? 'success' : 'failure',
+        details: sent ? undefined : 'mail_failed',
+        origin,
+      });
     } catch (err) {
       this.logError(
-        `Could not create a password reset for user ${user.id}`,
+        `Could not issue a password reset for user ${user.id}`,
         err,
       );
-      return;
     }
-    const sent = await this.sendSafely(
-      user.id,
-      passwordResetEmail({
-        to: user.email,
-        firstName: firstNameOf(user),
-        link: this.frontend(`/reset-password/${token}`),
-        logoUrl: this.frontend('/images/logo-edin.png'),
-      }),
-      'password reset',
-    );
-    await this.recordSafely({
-      actorId: user.personId,
-      action: 'password_reset_requested',
-      entity: 'User',
-      entityId: user.id,
-      outcome: sent ? 'success' : 'failure',
-      details: sent ? undefined : 'mail_failed',
-      origin,
-    });
   }
 
   /** The reset behind a link, or 410 RESET_LINK_INVALID (criterion 7). */

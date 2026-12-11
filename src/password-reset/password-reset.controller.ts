@@ -49,12 +49,12 @@ export class PasswordResetController {
   @Public()
   @HttpCode(202)
   @PasswordResetRequestRateLimit()
-  async request(
+  request(
     @Body({ schema: requestResetSchema, pipes: [fieldValidationPipe] })
     body: RequestResetInput,
     @Req() req: Request,
-  ): Promise<void> {
-    await this.passwordReset.requestByEmail(body.email, originOf(req));
+  ): void {
+    this.passwordReset.requestByEmail(body.email, originOf(req));
   }
 
   /**

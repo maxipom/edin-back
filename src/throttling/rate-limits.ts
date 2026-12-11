@@ -99,7 +99,9 @@ function resetEmailTracker(req: RequestWithSession): string {
   const body = req.body as { email?: unknown } | undefined;
   const email =
     typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
-  return `email:${email}`;
+  // No email (malformed request): count it by IP, never in one bucket
+  // shared by everybody.
+  return email ? `email:${email}` : `ip:${req.ip ?? 'unknown'}`;
 }
 
 /**

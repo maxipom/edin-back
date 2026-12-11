@@ -63,6 +63,19 @@ describe('Password reset (e2e)', () => {
     return mail.sent.filter((m) => m.to === email);
   }
 
+  /** The newest log entry matching `where`, waiting for it (logging doesn't block the answer). */
+  async function logEntry(where: Record<string, unknown>) {
+    for (let i = 0; i < 50; i++) {
+      const entry = await prisma.activityLog.findFirst({
+        where,
+        orderBy: { occurredAt: 'desc' },
+      });
+      if (entry) return entry;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`No activity log entry for ${JSON.stringify(where)}`);
+  }
+
   /** Asks for a link and returns its token. */
   async function linkFor(email: string): Promise<string> {
     const before = mail.sent.filter((m) => m.to === email).length;
@@ -118,20 +131,21 @@ describe('Password reset (e2e)', () => {
         [unknown, pending.email, disabled.email].includes(m.to),
       ),
     ).toEqual([]);
-    const entry = await prisma.activityLog.findFirstOrThrow({
-      where: { action: 'password_reset_requested', outcome: 'denied' },
-      orderBy: { occurredAt: 'desc' },
+    const entry = await logEntry({
+      action: 'password_reset_requested',
+      outcome: 'denied',
+      entityId: disabled.userId,
     });
     expect(entry.details).toBe(`no email sent: DISABLED`);
   });
 
   it('keeps only part of an unknown email in the activity log', async () => {
     await ask('e2e-reset-stranger@edin.test').expect(202);
-    const entry = await prisma.activityLog.findFirstOrThrow({
-      where: { action: 'password_reset_requested', outcome: 'denied' },
-      orderBy: { occurredAt: 'desc' },
+    const entry = await logEntry({
+      action: 'password_reset_requested',
+      details: 'unknown email: e2***@edin.test',
     });
-    expect(entry.details).toBe('unknown email: e2***@edin.test');
+    expect(entry.outcome).toBe('denied');
   });
 
   it('each request supersedes the previous link (criteria 5 and 7)', async () => {
@@ -141,6 +155,35 @@ describe('Password reset (e2e)', () => {
     const res = await view(first).expect(410);
     expect(res.body.code).toBe('RESET_LINK_INVALID');
     await view(second).expect(200);
+  });
+
+  it('leaves a single working link when two requests arrive together (criterion 5)', async () => {
+    const { email, userId } = await member();
+    await Promise.all([ask(email).expect(202), ask(email).expect(202)]);
+    await mailsTo(email, 2);
+    // Wait until both are logged: by then both links were created.
+    for (let i = 0; i < 50; i++) {
+      const logged = await prisma.activityLog.count({
+        where: { action: 'password_reset_requested', entityId: userId },
+      });
+      if (logged === 2) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const live = await prisma.passwordReset.count({
+      where: { userId, usedAt: null, supersededAt: null },
+    });
+    expect(live).toBe(1);
+  });
+
+  it('logs a failed email without telling the person (mail server down)', async () => {
+    const { email, userId } = await member();
+    vi.spyOn(mail, 'send').mockRejectedValueOnce(new Error('SMTP down'));
+    await ask(email).expect(202);
+    const entry = await logEntry({
+      action: 'password_reset_requested',
+      entityId: userId,
+    });
+    expect(entry).toMatchObject({ outcome: 'failure', details: 'mail_failed' });
   });
 
   it('rejects expired, made-up and malformed links (criterion 7)', async () => {

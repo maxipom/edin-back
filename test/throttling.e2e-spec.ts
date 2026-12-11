@@ -156,6 +156,29 @@ describe('Rate limits (e2e)', () => {
     expect(res.body.code).toBe('RATE_LIMITED');
     // Another address has its own counter.
     await ask('e2e-throttle-reset-other@edin.test').expect(202);
+    // A request without an email is counted by IP, not in a shared bucket
+    // that would block everybody.
+    await request(app.getHttpServer())
+      .post('/password-reset')
+      .send({})
+      .expect(400);
+  });
+
+  it('counts the signing modal request with the same address', async () => {
+    const cookie = therapistCookie;
+    const email = THERAPIST;
+    const ask = () =>
+      request(app.getHttpServer()).post('/password-reset').send({ email });
+    for (let i = 0; i < 4; i++) await ask().expect(202);
+    await request(app.getHttpServer())
+      .post('/password-reset/me')
+      .set('Cookie', cookie)
+      .expect(202);
+    await ask().expect(429);
+    await request(app.getHttpServer())
+      .post('/password-reset/me')
+      .set('Cookie', cookie)
+      .expect(429);
   });
 
   it('limits any endpoint to 100 requests per minute per IP', async () => {
