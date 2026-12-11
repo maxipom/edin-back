@@ -192,6 +192,10 @@ describe('First login (e2e)', () => {
       },
     });
     expect(login).not.toBeNull();
+    const activated = await prisma.activityLog.findFirst({
+      where: { action: 'account_activated', entityId: userId },
+    });
+    expect(activated?.outcome).toBe('success');
 
     // The link no longer works, and the new password does.
     const reused = await view(token).expect(410);

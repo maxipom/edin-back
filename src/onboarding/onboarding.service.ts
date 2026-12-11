@@ -1,6 +1,14 @@
-import { ConflictException, GoneException, Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  GoneException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import * as argon2 from 'argon2';
-import type { RequestOrigin } from '../activity-log/activity-log.service.js';
+import {
+  ActivityLogService,
+  type RequestOrigin,
+} from '../activity-log/activity-log.service.js';
 import { hashToken } from '../auth/sessions.service.js';
 import {
   SESSION_USER_INCLUDE,
@@ -38,9 +46,12 @@ type InvitationWithUser = Prisma.InvitationGetPayload<{
  */
 @Injectable()
 export class OnboardingService {
+  private readonly logger = new Logger(OnboardingService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly terms: TermsService,
+    private readonly activityLog: ActivityLogService,
   ) {}
 
   async view(token: string): Promise<InvitationView> {
@@ -71,7 +82,11 @@ export class OnboardingService {
    * Step 2: creates the password, activates the person and uses up the link
    * (criterion 10). Returns the user so the controller opens the session.
    */
-  async createPassword(token: string, password: string): Promise<SessionUser> {
+  async createPassword(
+    token: string,
+    password: string,
+    origin: RequestOrigin,
+  ): Promise<SessionUser> {
     const invitation = await this.find(token);
     const terms = await this.currentTerms();
     if (toSessionUser(invitation.user, terms.id).pendingTerms) {
@@ -109,6 +124,24 @@ export class OnboardingService {
         data: { usedAt: new Date() },
       });
     });
+
+    // Best effort, like the rest of the log: the account is already active.
+    await this.activityLog
+      .record({
+        actorId: invitation.user.personId,
+        action: 'account_activated',
+        entity: 'User',
+        entityId: invitation.userId,
+        outcome: 'success',
+        details: 'first login: password created',
+        origin,
+      })
+      .catch((err: unknown) => {
+        const kind = err instanceof Error ? err.name : typeof err;
+        this.logger.error(
+          `Could not write account_activated for user ${invitation.userId} to the activity log (${kind})`,
+        );
+      });
 
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: invitation.userId },
