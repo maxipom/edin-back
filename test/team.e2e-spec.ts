@@ -204,6 +204,10 @@ describe('Team · invite member (e2e)', () => {
       .set('Cookie', therapistCookie)
       .expect(403);
     await request(app.getHttpServer())
+      .get('/team/options')
+      .set('Cookie', therapistCookie)
+      .expect(403);
+    await request(app.getHttpServer())
       .post('/team/invitations')
       .send(valid())
       .expect(401);
