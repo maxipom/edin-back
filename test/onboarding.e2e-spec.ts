@@ -8,7 +8,8 @@ import { configureApp } from '../src/app.setup.js';
 import { MailSender } from '../src/mail/mail-sender.js';
 import { MemoryMailSender } from '../src/mail/memory-mail-sender.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { acceptCurrentTerms } from './terms.js';
+import { TermsService } from '../src/terms/terms.service.js';
+import { acceptCurrentTerms, currentTerms } from './terms.js';
 
 // HU-03 · Completar primer ingreso. Needs the database (see team.e2e-spec.ts).
 // Uses its own users (e2e-onboarding-*@edin.test).
@@ -101,9 +102,7 @@ describe('First login (e2e)', () => {
       .send({ email: DIRECTOR, password: PASSWORD })
       .expect(200);
     directorCookie = cookieOf(login);
-    ({ version: termsVersion } = await prisma.termsVersion.findFirstOrThrow({
-      orderBy: { publishedAt: 'desc' },
-    }));
+    ({ version: termsVersion } = await currentTerms(prisma));
   });
 
   afterAll(async () => {
@@ -154,7 +153,7 @@ describe('First login (e2e)', () => {
   it('asks for the terms before the password', async () => {
     const { token } = await invite();
     const res = await createPassword(token).expect(409);
-    expect(res.body.code).toBe('TERMS_PENDING');
+    expect(res.body.code).toBe('TERMS_STEP_MISSING');
   });
 
   it('checks the password rules (criterion 9)', async () => {
@@ -232,8 +231,23 @@ describe('First login (e2e)', () => {
     const { email, token, userId } = await invite();
     await acceptTerms(token).expect(200);
     await createPassword(token).expect(200);
-    // Same as publishing a new version, without touching the shared one.
-    await prisma.termsAcceptance.deleteMany({ where: { userId } });
+
+    // Publish a new version. The other spec files share this database and
+    // run at the same time, so it's dated in the future (not in force for
+    // them) and only this app treats it as current. Nothing is deleted.
+    const next = await prisma.termsVersion.create({
+      data: {
+        version: `e2e-${Date.now()}`,
+        text: 'Nuevos términos de prueba.',
+        publishedAt: new Date('2999-01-01'),
+      },
+    });
+    const terms = app.get(TermsService);
+    vi.spyOn(terms, 'current').mockResolvedValue({
+      id: next.id,
+      version: next.version,
+      text: next.text,
+    });
 
     const login = await http()
       .post('/auth/login')
@@ -252,17 +266,32 @@ describe('First login (e2e)', () => {
       .set('Cookie', cookie)
       .expect(200);
     expect(current.body).toMatchObject({
-      version: termsVersion,
+      version: next.version,
       accepted: false,
     });
 
+    // The old version no longer counts.
     await http()
       .post('/terms/acceptance')
       .set('Cookie', cookie)
       .send({ version: termsVersion })
+      .expect(409);
+    await http()
+      .post('/terms/acceptance')
+      .set('Cookie', cookie)
+      .send({ version: next.version })
       .expect(204);
     const me = await http().get('/auth/me').set('Cookie', cookie).expect(200);
     expect(me.body.user.pendingTerms).toBe(false);
+    // Past the terms: now it's the usual permission check (a therapist
+    // can't see the team).
+    const after = await http()
+      .get('/team/members')
+      .set('Cookie', cookie)
+      .expect(403);
+    expect(after.body.code).not.toBe('TERMS_PENDING');
+    expect(await prisma.termsAcceptance.count({ where: { userId } })).toBe(2);
+    vi.restoreAllMocks();
   });
 });
 

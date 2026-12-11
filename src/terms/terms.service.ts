@@ -11,12 +11,19 @@ export interface CurrentTerms {
   text: string;
 }
 
-/** The newest version is cached this long: it only changes with a migration. */
+/**
+ * The version in force is cached this long per instance: it's read on every
+ * request (SessionGuard) and only changes with a migration, which comes with
+ * a deploy that restarts the instances (and empties the cache). If a version
+ * is ever published without a restart, each instance picks it up within this
+ * window; until then, it keeps the previous one in force.
+ */
 const CACHE_MS = 60_000;
 
 /**
  * Terms of use and e-signature (HU-03). The version in force is the newest
- * row of terms_version; each person accepts it once (terms_acceptance).
+ * published row of terms_version; each person accepts it once
+ * (terms_acceptance, append-only).
  */
 @Injectable()
 export class TermsService {
@@ -33,6 +40,8 @@ export class TermsService {
       return this.cached.terms;
     }
     const terms = await this.prisma.termsVersion.findFirst({
+      // A version with a future date is scheduled, not in force yet.
+      where: { publishedAt: { lte: new Date() } },
       orderBy: { publishedAt: 'desc' },
       select: { id: true, version: true, text: true },
     });

@@ -8,11 +8,17 @@ export async function acceptCurrentTerms(
   prisma: PrismaService,
   userId: string,
 ): Promise<void> {
-  const terms = await prisma.termsVersion.findFirstOrThrow({
-    orderBy: { publishedAt: 'desc' },
-  });
+  const terms = await currentTerms(prisma);
   await prisma.termsAcceptance.createMany({
     data: { userId, termsVersionId: terms.id },
     skipDuplicates: true,
+  });
+}
+
+/** The version in force: the newest one already published (like TermsService). */
+export function currentTerms(prisma: PrismaService) {
+  return prisma.termsVersion.findFirstOrThrow({
+    where: { publishedAt: { lte: new Date() } },
+    orderBy: { publishedAt: 'desc' },
   });
 }
