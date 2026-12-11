@@ -31,12 +31,20 @@ import { SmtpMailSender } from './smtp-mail-sender.js';
           );
           return new UnavailableMailSender();
         }
-        return smtpUrl
-          ? new SmtpMailSender(
-              smtpUrl,
-              config.get('MAIL_FROM', { infer: true }),
-            )
-          : new MemoryMailSender();
+        if (smtpUrl) {
+          return new SmtpMailSender(
+            smtpUrl,
+            config.get('MAIL_FROM', { infer: true }),
+          );
+        }
+        // Fine for CI and local work without Mailpit, but a deployed test
+        // environment must not look like it is sending: say it at startup.
+        if (config.get('NODE_ENV', { infer: true }) !== 'test') {
+          new Logger(MailModule.name).warn(
+            'SMTP_URL is not set: emails stay in memory and are NOT sent.',
+          );
+        }
+        return new MemoryMailSender();
       },
     },
   ],
