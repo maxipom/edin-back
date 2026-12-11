@@ -127,19 +127,24 @@ describe('Rate limits (e2e)', () => {
     await invite(therapistCookie).expect(403);
   });
 
-  it('allows 10 first login steps per minute per invitation link', async () => {
-    const createPassword = (token: string) =>
-      request(app.getHttpServer())
-        .post(`/invitations/${token}/password`)
-        .send({ password: 'Nueva-clave-9' });
-    // Well-formed but unknown links: 410, and they still count.
-    const token = 'a'.repeat(43);
-    for (let i = 0; i < 10; i++) await createPassword(token).expect(410);
-    const res = await createPassword(token).expect(429);
+  it('allows 20 first login requests per minute per IP, whatever the link', async () => {
+    const http = () => request(app.getHttpServer());
+    // Made-up links (well-formed, unknown): 410, and they all add up.
+    const link = (i: number) =>
+      `${String(i).padStart(2, '0')}${'a'.repeat(41)}`;
+    for (let i = 0; i < 10; i++) {
+      await http()
+        .get(`/invitations/${link(i)}`)
+        .expect(410);
+      await http()
+        .post(`/invitations/${link(i)}/password`)
+        .send({ password: 'Nueva-clave-9' })
+        .expect(410);
+    }
+    const res = await http()
+      .get(`/invitations/${link(99)}`)
+      .expect(429);
     expect(res.body.code).toBe('RATE_LIMITED');
-
-    // Another link has its own counter.
-    await createPassword('b'.repeat(43)).expect(410);
   });
 
   it('limits any endpoint to 100 requests per minute per IP', async () => {

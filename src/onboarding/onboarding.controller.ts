@@ -55,6 +55,7 @@ export class OnboardingController {
 
   /** GET /invitations/:token → welcome data, pending step and terms text. */
   @Get()
+  @OnboardingRateLimit()
   view(@Param('token') token: string): Promise<InvitationView> {
     return this.onboarding.view(token);
   }
@@ -88,12 +89,13 @@ export class OnboardingController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<SessionResponse> {
-    const user = await this.onboarding.createPassword(token, body.password);
-    const sessionToken = await this.sessions.start(
-      user,
-      'first login',
-      originOf(req),
+    const origin = originOf(req);
+    const user = await this.onboarding.createPassword(
+      token,
+      body.password,
+      origin,
     );
+    const sessionToken = await this.sessions.start(user, 'first login', origin);
     res.cookie(
       SESSION_COOKIE,
       sessionToken,

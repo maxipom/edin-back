@@ -58,22 +58,18 @@ function sessionTracker(req: RequestWithSession): string {
 }
 
 /**
- * First login steps (HU-03): 10 per minute per invitation link. These
- * endpoints are public and creating the password runs argon2 (slow on
- * purpose), so a script holding a valid link must not be able to fire
- * hashes in bulk. A person needs two or three tries at most.
+ * First login (HU-03): 20 requests per minute per IP across its three
+ * endpoints. They are public, and creating the password runs argon2 (slow on
+ * purpose), so a script must not be able to fire hashes or database lookups
+ * in bulk. Counted per IP, not per link: made-up links would each get a
+ * fresh counter. A person needs a handful of requests.
  */
 export const OnboardingRateLimit = () =>
   Throttle({
     default: {
       ttl: MINUTE,
-      limit: 10,
-      getTracker: (req: Record<string, unknown>) =>
-        invitationTracker(req as unknown as Request),
+      limit: 20,
+      // One counter for the three endpoints (by default each has its own).
+      generateKey: (_ctx, tracker, name) => `onboarding:${name}:${tracker}`,
     },
   });
-
-function invitationTracker(req: Request): string {
-  const token = req.params['token'];
-  return `invitation:${typeof token === 'string' ? token : (req.ip ?? 'unknown')}`;
-}
