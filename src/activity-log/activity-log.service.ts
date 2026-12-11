@@ -13,7 +13,8 @@ export interface ActivityEvent {
   action: string;
   entity: string;
   entityId?: string | undefined;
-  outcome: 'success' | 'denied';
+  /** failure: the action was attempted and did not complete (e.g. mail down). */
+  outcome: 'success' | 'denied' | 'failure';
   details?: string | undefined;
   origin: RequestOrigin;
 }

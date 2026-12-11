@@ -170,15 +170,13 @@ export class TeamService {
       throw err;
     }
 
-    await this.activityLog.record({
-      actorId: inviter.personId,
-      action: 'invitation_sent',
-      entity: 'User',
-      entityId: userId,
-      outcome: 'success',
+    return this.sendInvitation(
+      userId,
+      token,
+      inviter,
       origin,
-    });
-    return this.sendInvitation(userId, token, inviter);
+      'invitation_sent',
+    );
   }
 
   /**
@@ -205,39 +203,44 @@ export class TeamService {
     }
 
     const token = newToken();
-    await this.prisma.$transaction([
-      this.prisma.invitation.updateMany({
+    await this.prisma.$transaction(async (tx) => {
+      // Locks the user's row until the end of the transaction: with two
+      // simultaneous resends (double click, two tabs), the second one waits
+      // here and then supersedes the first one's link, so only one works.
+      await tx.$queryRaw`SELECT id FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
+      await tx.invitation.updateMany({
         where: { userId, usedAt: null, supersededAt: null },
         data: { supersededAt: new Date() },
-      }),
-      this.prisma.invitation.create({
+      });
+      await tx.invitation.create({
         data: {
           userId,
           tokenHash: hashToken(token),
           invitedById: inviter.personId,
           expiresAt: new Date(Date.now() + INVITATION_TTL_MS),
         },
-      }),
-    ]);
-    await this.activityLog.record({
-      actorId: inviter.personId,
-      action: 'invitation_resent',
-      entity: 'User',
-      entityId: userId,
-      outcome: 'success',
-      origin,
+      });
     });
-    return this.sendInvitation(userId, token, inviter);
+    return this.sendInvitation(
+      userId,
+      token,
+      inviter,
+      origin,
+      'invitation_resent',
+    );
   }
 
   /**
-   * Sends the email with the link. Runs after saving: if the mail server
-   * fails, the invitation already exists and can be resent from its card.
+   * Sends the email with the link and records the result in the activity
+   * log (success or failure). Runs after saving: if the mail server fails,
+   * the invitation already exists and can be resent from its card.
    */
   private async sendInvitation(
     userId: string,
     token: string,
     inviter: SessionUser,
+    origin: RequestOrigin,
+    action: 'invitation_sent' | 'invitation_resent',
   ): Promise<Member> {
     const row = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
@@ -263,13 +266,36 @@ export class TeamService {
         }),
       );
     } catch (err) {
-      this.logger.error(`Could not send the invitation email: ${String(err)}`);
+      // Only the error type: the full message can include the address.
+      const kind = err instanceof Error ? err.name : typeof err;
+      const code =
+        err instanceof Error && 'code' in err ? String(err.code) : 'none';
+      this.logger.error(
+        `Could not send the invitation email to user ${userId} (${kind}, code ${code})`,
+      );
+      await this.activityLog.record({
+        actorId: inviter.personId,
+        action,
+        entity: 'User',
+        entityId: userId,
+        outcome: 'failure',
+        details: 'mail_failed',
+        origin,
+      });
       throw new ServiceUnavailableException({
         statusCode: 503,
         code: 'MAIL_FAILED',
         member,
       });
     }
+    await this.activityLog.record({
+      actorId: inviter.personId,
+      action,
+      entity: 'User',
+      entityId: userId,
+      outcome: 'success',
+      origin,
+    });
     return member;
   }
 }
