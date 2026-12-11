@@ -13,7 +13,15 @@ export class SmtpMailSender extends MailSender {
     private readonly from: string,
   ) {
     super();
-    this.transport = createTransport(smtpUrl);
+    // Short timeouts: the invite request waits for the send, so a mail
+    // server that doesn't answer should turn into a 503 quickly. TLS is
+    // decided by the URL (smtps://); to force it once a provider is chosen.
+    this.transport = createTransport({
+      url: smtpUrl,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 20_000,
+    });
   }
 
   override async send(message: MailMessage): Promise<void> {
