@@ -1,3 +1,4 @@
+import { emailHtml } from '../mail/email-layout.js';
 import type { MailMessage } from '../mail/mail-sender.js';
 
 export interface InvitationEmailData {
@@ -16,16 +17,6 @@ export interface InvitationEmailData {
 
 /** The center works in Argentina: dates in the email use its time zone. */
 const TIME_ZONE = 'America/Argentina/Buenos_Aires';
-
-/** Escapes text that goes into the HTML (names are typed by people). */
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
 
 /**
  * "A", "A y B", "A, B y C". Intl also turns "y" into "e" before an "i" sound
@@ -63,8 +54,7 @@ export function roleAndAreaPhrase(roles: string[], areas: string[]): string {
 
 /**
  * Invitation email (HU-02, criterion 7). Texts follow "Voz y tono" in Penpot
- * Fundamentos: short, "correo", "botón", concrete dates. Inline styles only:
- * most email clients ignore <style> blocks.
+ * Fundamentos: short, "correo", "botón", concrete dates.
  */
 export function invitationEmail(data: InvitationEmailData): MailMessage {
   const subject = `${data.invitedBy} te sumó a EDIN`;
@@ -83,23 +73,13 @@ export function invitationEmail(data: InvitationEmailData): MailMessage {
     footer,
   ].join('\n');
 
-  const e = escapeHtml;
-  const html = `<!doctype html>
-<html lang="es">
-  <body style="margin:0;padding:24px;background:#f7f5f2;font-family:Arial,Helvetica,sans-serif;color:#1e2329;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;">
-      <tr><td style="padding:32px;">
-        <img src="${e(data.logoUrl)}" alt="EDIN" width="149" height="48" style="display:block;margin:0 0 24px;border:0;" />
-        <h1 style="margin:0 0 16px;font-size:24px;line-height:1.25;">${e(greeting)}</h1>
-        <p style="margin:0 0 24px;font-size:16px;line-height:1.5;">${e(intro)}</p>
-        <p style="margin:0 0 24px;">
-          <a href="${e(data.link)}" style="display:inline-block;padding:14px 24px;background:#2e6b66;color:#ffffff;text-decoration:none;border-radius:10px;font-weight:bold;font-size:16px;">${e(button)}</a>
-        </p>
-        <p style="margin:0;font-size:14px;line-height:1.4;color:#6a6f78;">${e(footer)}</p>
-      </td></tr>
-    </table>
-  </body>
-</html>`;
+  const html = emailHtml({
+    logoUrl: data.logoUrl,
+    heading: greeting,
+    paragraphs: [intro],
+    button: { label: button, link: data.link },
+    footer,
+  });
 
   return { to: data.to, subject, html, text };
 }

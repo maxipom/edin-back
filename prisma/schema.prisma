@@ -63,6 +63,7 @@ model User {
   areas            UserArea[]
   sessions         Session[]
   invitations      Invitation[]
+  passwordResets   PasswordReset[]
   /// Terms of use and e-signature accepted (HU-03).
   termsAcceptances TermsAcceptance[]
 
@@ -100,6 +101,8 @@ model UserRole {
 enum SessionEndReason {
   LOGOUT
   IDLE_TIMEOUT
+  /// Closed because the password was changed from another device (HU-04).
+  PASSWORD_CHANGED
 }
 
 /// An open session. The cookie carries a random token; only its SHA-256
@@ -231,4 +234,27 @@ model ActivityLog {
 
   @@index([actorId, occurredAt])
   @@map("activity_log")
+}
+
+// ── Password reset (HU-04) ──────────────────────────────────────────────
+
+/// "Forgot my password" link sent by email (HU-04). Same idea as Invitation:
+/// one row per email, a new request supersedes the previous link, and only
+/// the SHA-256 hash of the token is stored.
+model PasswordReset {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  tokenHash    String    @unique @map("token_hash")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  /// 1 hour after creation (HU-04, criterion 6).
+  expiresAt    DateTime  @map("expires_at")
+  /// Set when the new password is saved with it.
+  usedAt       DateTime? @map("used_at")
+  /// Set when a newer request replaces it (HU-04, criterion 5).
+  supersededAt DateTime? @map("superseded_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("password_reset")
 }

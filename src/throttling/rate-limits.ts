@@ -73,3 +73,50 @@ export const OnboardingRateLimit = () =>
       generateKey: (_ctx, tracker, name) => `onboarding:${name}:${tracker}`,
     },
   });
+
+/**
+ * "Forgot my password" requests (HU-04, criterion 5): 5 per hour per IP and
+ * address, like the login. Per address so the person's inbox is protected,
+ * and per IP too so someone else asking for her address can't use up her
+ * quota. On top of this the service sends at most one link a minute per
+ * account. It counts before looking the email up, so the 429 shows up the
+ * same for addresses that aren't in EDIN and reveals nothing. The request
+ * from the signing modal shares the counter (keyed by the signed-in
+ * person's email).
+ */
+export const PasswordResetRequestRateLimit = () =>
+  Throttle({
+    default: {
+      ttl: HOUR,
+      limit: 5,
+      getTracker: (req: Record<string, unknown>) =>
+        resetEmailTracker(req as unknown as RequestWithSession),
+      generateKey: (_ctx, tracker, name) =>
+        `password-reset-request:${name}:${tracker}`,
+    },
+  });
+
+function resetEmailTracker(req: RequestWithSession): string {
+  const ip = req.ip ?? 'unknown';
+  if (req.session) return `${ip}:email:${req.session.user.email}`;
+  const body = req.body as { email?: unknown } | undefined;
+  const email =
+    typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+  // No email (malformed request): counted by IP alone, never in one bucket
+  // shared by everybody.
+  return email ? `${ip}:email:${email}` : `ip:${ip}`;
+}
+
+/**
+ * The reset link's endpoints (HU-04): same idea and numbers as onboarding,
+ * 20 per minute per IP across them, since saving the password runs argon2.
+ */
+export const PasswordResetLinkRateLimit = () =>
+  Throttle({
+    default: {
+      ttl: MINUTE,
+      limit: 20,
+      generateKey: (_ctx, tracker, name) =>
+        `password-reset-link:${name}:${tracker}`,
+    },
+  });
