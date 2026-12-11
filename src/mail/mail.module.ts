@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.js';
 import { MailSender } from './mail-sender.js';
 import { MemoryMailSender } from './memory-mail-sender.js';
+import { UnavailableMailSender } from './unavailable-mail-sender.js';
 import { SmtpMailSender } from './smtp-mail-sender.js';
 
 /**
@@ -22,10 +23,13 @@ import { SmtpMailSender } from './smtp-mail-sender.js';
           !smtpUrl &&
           config.get('NODE_ENV', { infer: true }) === 'production'
         ) {
-          // Loud on purpose: invitations would be saved but never arrive.
+          // The app still starts (no mail provider chosen yet), but every
+          // send fails: invitations answer 503 MAIL_FAILED and the activity
+          // log says "failure", instead of pretending the email went out.
           new Logger(MailModule.name).warn(
             'SMTP_URL is not set: emails will NOT be sent.',
           );
+          return new UnavailableMailSender();
         }
         return smtpUrl
           ? new SmtpMailSender(
