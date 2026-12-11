@@ -348,4 +348,26 @@ describe('Team · invite member (e2e)', () => {
     });
     expect(open).toBe(1);
   });
+  it('resend with the email down: 503, and only the new link is left', async () => {
+    const created = await invite(valid()).expect(201);
+    const userId = created.body.userId as string;
+    const send = vi
+      .spyOn(mail, 'send')
+      .mockRejectedValueOnce(new Error('SMTP down'));
+    const res = await request(app.getHttpServer())
+      .post(`/team/members/${userId}/invitation`)
+      .set('Cookie', directorCookie)
+      .expect(503);
+    expect(res.body.code).toBe('MAIL_FAILED');
+    send.mockRestore();
+
+    const open = await prisma.invitation.count({
+      where: { userId, usedAt: null, supersededAt: null },
+    });
+    expect(open).toBe(1);
+    const failed = await prisma.activityLog.findFirst({
+      where: { entityId: userId, action: 'invitation_resent' },
+    });
+    expect(failed?.outcome).toBe('failure');
+  });
 });

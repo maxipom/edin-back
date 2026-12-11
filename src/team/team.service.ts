@@ -183,7 +183,10 @@ export class TeamService {
 
   /**
    * Resends the invitation (HU-02, criterion 11): new link, the previous one
-   * stops working and the 7 days start again.
+   * stops working and the 7 days start again. On purpose, the old link is
+   * superseded before sending: if the email then fails (503), the person has
+   * no working link until Dirección resends, which the error message asks
+   * for. Keeping both alive would break "only the latest link works".
    */
   async resend(
     userId: string,
