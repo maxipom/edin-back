@@ -15,10 +15,9 @@ export class MemoryMailSender extends MailSender {
   override send(message: MailMessage): Promise<void> {
     this.sent.push(message);
     if (this.sent.length > MAX_KEPT) this.sent.shift();
-    // Recipient and subject only: the body may carry a sign-in link.
-    this.logger.log(
-      `Email not sent (no SMTP_URL): "${message.subject}" to ${message.to}`,
-    );
+    // Subject only: the address is personal data and the body may carry a
+    // sign-in link.
+    this.logger.log(`Email not sent (no SMTP_URL): "${message.subject}"`);
     return Promise.resolve();
   }
 }
