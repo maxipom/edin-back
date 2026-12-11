@@ -1,4 +1,4 @@
-import { Global, Module } from '@nestjs/common';
+import { Global, Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.js';
 import { MailSender } from './mail-sender.js';
@@ -18,6 +18,15 @@ import { SmtpMailSender } from './smtp-mail-sender.js';
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>): MailSender => {
         const smtpUrl = config.get('SMTP_URL', { infer: true });
+        if (
+          !smtpUrl &&
+          config.get('NODE_ENV', { infer: true }) === 'production'
+        ) {
+          // Loud on purpose: invitations would be saved but never arrive.
+          new Logger(MailModule.name).warn(
+            'SMTP_URL is not set: emails will NOT be sent.',
+          );
+        }
         return smtpUrl
           ? new SmtpMailSender(
               smtpUrl,
