@@ -284,4 +284,68 @@ describe('Team · invite member (e2e)', () => {
       .expect(200);
     expect(res.body.user.permissions).toEqual(['team.invite', 'team.view']);
   });
+  it('if the email fails: 503 MAIL_FAILED, the member stays and can be resent', async () => {
+    const send = vi
+      .spyOn(mail, 'send')
+      .mockRejectedValueOnce(new Error('SMTP down'));
+    const body = valid();
+    const res = await invite(body).expect(503);
+    expect(res.body.code).toBe('MAIL_FAILED');
+    expect(res.body.member).toMatchObject({
+      email: body.email,
+      status: 'INVITATION_PENDING',
+    });
+    const userId = res.body.member.userId as string;
+
+    const failed = await prisma.activityLog.findFirst({
+      where: { entityId: userId, action: 'invitation_sent' },
+    });
+    expect(failed).toMatchObject({
+      outcome: 'failure',
+      details: 'mail_failed',
+    });
+
+    send.mockRestore();
+    await request(app.getHttpServer())
+      .post(`/team/members/${userId}/invitation`)
+      .set('Cookie', directorCookie)
+      .expect(200);
+  });
+
+  it('resend: 404 for an unknown member, 400 for a malformed id', async () => {
+    const notFound = await request(app.getHttpServer())
+      .post('/team/members/00000000-0000-4000-8000-000000000000/invitation')
+      .set('Cookie', directorCookie)
+      .expect(404);
+    expect(notFound.body.code).toBe('NOT_FOUND');
+    await request(app.getHttpServer())
+      .post('/team/members/not-a-uuid/invitation')
+      .set('Cookie', directorCookie)
+      .expect(400);
+  });
+
+  it('without a session, every /team endpoint answers 401', async () => {
+    const server = app.getHttpServer();
+    await request(server).get('/team/members').expect(401);
+    await request(server).get('/team/options').expect(401);
+    await request(server).post('/team/invitations').send(valid()).expect(401);
+    await request(server)
+      .post('/team/members/00000000-0000-4000-8000-000000000000/invitation')
+      .expect(401);
+  });
+
+  it('two simultaneous resends leave a single working link', async () => {
+    const created = await invite(valid()).expect(201);
+    const userId = created.body.userId as string;
+    const resend = () =>
+      request(app.getHttpServer())
+        .post(`/team/members/${userId}/invitation`)
+        .set('Cookie', directorCookie);
+    await Promise.all([resend().expect(200), resend().expect(200)]);
+
+    const open = await prisma.invitation.count({
+      where: { userId, usedAt: null, supersededAt: null },
+    });
+    expect(open).toBe(1);
+  });
 });
