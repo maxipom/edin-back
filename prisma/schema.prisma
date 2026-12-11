@@ -58,11 +58,13 @@ model User {
   createdAt        DateTime   @default(now()) @map("created_at")
   updatedAt        DateTime   @updatedAt @map("updated_at")
 
-  person      Person       @relation(fields: [personId], references: [id])
-  roles       UserRole[]
-  areas       UserArea[]
-  sessions    Session[]
-  invitations Invitation[]
+  person           Person            @relation(fields: [personId], references: [id])
+  roles            UserRole[]
+  areas            UserArea[]
+  sessions         Session[]
+  invitations      Invitation[]
+  /// Terms of use and e-signature accepted (HU-03).
+  termsAcceptances TermsAcceptance[]
 
   // "user" is a reserved word in PostgreSQL (`SELECT * FROM user` returns
   // the current DB user), so the table is called app_user.
@@ -169,6 +171,40 @@ model Invitation {
 
   @@index([userId])
   @@map("invitation")
+}
+
+// ── Terms of use (HU-03) ────────────────────────────────────────────────
+
+/// A version of the terms of use and e-signature. The newest one (by
+/// publishedAt) is the one in force; a new text is a new row, never an edit,
+/// so every acceptance points to the exact text the person read. Versions
+/// are added with a migration (no screen to edit them yet).
+model TermsVersion {
+  id          String   @id @default(uuid()) @db.Uuid
+  /// Label shown to nobody, used to match what the front end displayed.
+  version     String   @unique
+  text        String
+  publishedAt DateTime @default(now()) @map("published_at")
+
+  acceptances TermsAcceptance[]
+
+  @@map("terms_version")
+}
+
+/// One person accepting one version (HU-03, criterion 5). Append-only.
+model TermsAcceptance {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  termsVersionId String   @map("terms_version_id") @db.Uuid
+  acceptedAt     DateTime @default(now()) @map("accepted_at")
+  ip             String?
+  userAgent      String?  @map("user_agent")
+
+  user         User         @relation(fields: [userId], references: [id])
+  termsVersion TermsVersion @relation(fields: [termsVersionId], references: [id])
+
+  @@unique([userId, termsVersionId])
+  @@map("terms_acceptance")
 }
 
 // ── Audit ───────────────────────────────────────────────────────────────
