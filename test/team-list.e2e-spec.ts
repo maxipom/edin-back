@@ -144,6 +144,29 @@ describe('Team · list members (e2e)', () => {
     expect(res.body).toMatchObject({ code: 'FORBIDDEN' });
   });
 
+  it('Coordinación sees the team but cannot invite (criterion 16)', async () => {
+    const coordinator = await prisma.user.findUniqueOrThrow({
+      where: { email: COORDINATOR },
+    });
+    const server = app.getHttpServer();
+    const cookie = cookies.get(COORDINATOR)!;
+    // Guards run before validation, so an empty body is enough to hit them.
+    for (const res of [
+      await get('/team/options', COORDINATOR),
+      await request(server)
+        .post('/team/invitations')
+        .set('Cookie', cookie)
+        .send({}),
+      await request(server)
+        .post(`/team/members/${coordinator.id}/invitation`)
+        .set('Cookie', cookie)
+        .send({}),
+    ]) {
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject({ code: 'FORBIDDEN' });
+    }
+  });
+
   it('invitations come last, after everyone else (criterion 13)', async () => {
     const { body } = await get('/team/members', COORDINATOR).expect(200);
     const members = body as Member[];
