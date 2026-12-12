@@ -19,6 +19,8 @@ export type Permission = 'team.view' | 'team.invite';
  */
 const ROLE_PERMISSIONS: Record<string, readonly Permission[]> = {
   Dirección: ['team.view', 'team.invite'],
+  // Sees the team but doesn't invite (HU-05, criterion 16).
+  Coordinación: ['team.view'],
 };
 
 /** Permissions of all the user's roles, added together (HU-01, criterion 10). */
