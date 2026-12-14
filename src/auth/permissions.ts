@@ -10,7 +10,7 @@ import type { Request } from 'express';
 import type { ValidSession } from './sessions.service.js';
 
 /** What a user can do. New features add their permissions here. */
-export type Permission = 'team.view' | 'team.invite';
+export type Permission = 'team.view' | 'team.invite' | 'roles.manage';
 
 /**
  * TEMPORARY role → permissions map, until "Manage roles" and "Assign
@@ -18,7 +18,7 @@ export type Permission = 'team.view' | 'team.invite';
  * names are data, so they stay in Spanish.
  */
 const ROLE_PERMISSIONS: Record<string, readonly Permission[]> = {
-  Dirección: ['team.view', 'team.invite'],
+  Dirección: ['team.view', 'team.invite', 'roles.manage'],
   // Sees the team but doesn't invite (HU-05, criterion 16).
   Coordinación: ['team.view'],
 };

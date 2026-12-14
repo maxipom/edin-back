@@ -22,6 +22,7 @@ function contextWith(required: Permission | undefined, permissions: string[]) {
 describe('permissionsOf', () => {
   it('adds up the permissions of every role, without repeats', () => {
     expect(permissionsOf(['Terapeuta', 'Dirección', 'Dirección'])).toEqual([
+      'roles.manage',
       'team.invite',
       'team.view',
     ]);
