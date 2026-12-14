@@ -243,10 +243,15 @@ model Session {
 /// patients; a clinical record belongs to one of its therapist's areas.
 /// Initial list from the seed; editable later with "Manage areas" (HU-13).
 model Area {
-  id     String  @id @default(uuid()) @db.Uuid
-  name   String  @unique
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @unique
+  /// The name without accents, lowercase: keeps names unique regardless of
+  /// case and accents (HU-13, criterion 5). Same rule as nameKey().
+  nameKey   String   @unique @map("name_key")
   /// Soft delete (ADR-005): an inactive area isn't offered for new members.
-  active Boolean @default(true)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   users UserArea[]
 

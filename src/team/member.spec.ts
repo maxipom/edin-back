@@ -65,7 +65,14 @@ function row(overrides: {
   const area = (name: string) => ({
     userId: 'u1',
     areaId: name,
-    area: { id: name, name, active: true },
+    area: {
+      id: name,
+      name,
+      nameKey: name,
+      active: true,
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
   });
   return {
     id: 'u1',

@@ -90,11 +90,8 @@ async function main() {
 
   const areaIds = new Map<string, string>();
   for (const name of AREAS) {
-    const { id } = await prisma.area.upsert({
-      where: { name },
-      update: {},
-      create: { name },
-    });
+    // The HU-13 migration creates the initial areas.
+    const { id } = await prisma.area.findUniqueOrThrow({ where: { name } });
     areaIds.set(name, id);
   }
 

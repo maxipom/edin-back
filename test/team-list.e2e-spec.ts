@@ -227,7 +227,7 @@ describe('Team · list members (e2e)', () => {
     await prisma.area.upsert({
       where: { name: 'Psicología' },
       update: { active: true },
-      create: { name: 'Psicología' },
+      create: { name: 'Psicología', nameKey: 'psicologia' },
     });
     const { body } = await get('/areas', COORDINATOR).expect(200);
     expect(body).toEqual(

@@ -105,7 +105,7 @@ describe('Team · invite member (e2e)', () => {
     ({ id: areaId } = await prisma.area.upsert({
       where: { name: 'Psicología' },
       update: { active: true },
-      create: { name: 'Psicología' },
+      create: { name: 'Psicología', nameKey: 'psicologia' },
     }));
     await prepareUser(DIRECTOR, directorRoleId);
     await prepareUser(THERAPIST, therapistRoleId);
