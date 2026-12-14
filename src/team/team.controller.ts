@@ -37,7 +37,7 @@ export class TeamController {
 
   /** GET /team/options → roles and areas for the invitation form. */
   @Get('options')
-  @RequirePermission('team.invite')
+  @RequirePermission('team.manage')
   options(): Promise<{ roles: Option[]; areas: Option[] }> {
     return this.team.options();
   }
@@ -49,7 +49,7 @@ export class TeamController {
    * 503 → { code: "MAIL_FAILED" }: saved, but the email didn't go out.
    */
   @Post('invitations')
-  @RequirePermission('team.invite')
+  @RequirePermission('team.manage')
   @InvitationRateLimit()
   invite(
     @Body({ schema: inviteMemberSchema, pipes: [fieldValidationPipe] })
@@ -63,7 +63,7 @@ export class TeamController {
   /** POST /team/members/:userId/invitation → resend (HU-02, criterion 11). */
   @Post('members/:userId/invitation')
   @HttpCode(200)
-  @RequirePermission('team.invite')
+  @RequirePermission('team.manage')
   @InvitationRateLimit()
   resend(
     @Param('userId', new ParseUUIDPipe()) userId: string,

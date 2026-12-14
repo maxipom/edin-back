@@ -2,6 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as argon2 from 'argon2';
 import request from 'supertest';
+import { PERMISSIONS } from '../src/auth/permissions.js';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
@@ -284,11 +285,10 @@ describe('Team · invite member (e2e)', () => {
       .get('/auth/me')
       .set('Cookie', directorCookie)
       .expect(200);
-    expect(res.body.user.permissions).toEqual([
-      'roles.manage',
-      'team.invite',
-      'team.view',
-    ]);
+    // Dirección starts with every permission (HU-11 migration).
+    expect(res.body.user.permissions).toEqual(
+      Object.values(PERMISSIONS).sort(),
+    );
   });
   it('if the email fails: 503 MAIL_FAILED, the member stays and can be resent', async () => {
     const send = vi

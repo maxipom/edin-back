@@ -1,3 +1,4 @@
+import type { PermissionCode } from '../generated/prisma/client.js';
 import { toSessionUser } from './session-user.js';
 
 const base = {
@@ -21,7 +22,12 @@ const base = {
   termsAcceptances: [{ termsVersionId: 'old' }],
 };
 
-const role = (name: string, priority: number, homePath: string | null) => ({
+const role = (
+  name: string,
+  priority: number,
+  homePath: string | null,
+  permissions: PermissionCode[] = [],
+) => ({
   userId: 'u1',
   roleId: name,
   role: {
@@ -35,6 +41,10 @@ const role = (name: string, priority: number, homePath: string | null) => ({
     homePath,
     createdAt: new Date(),
     updatedAt: new Date(),
+    permissions: permissions.map((permission) => ({
+      roleId: name,
+      permission,
+    })),
   },
 });
 
@@ -66,6 +76,15 @@ describe('toSessionUser', () => {
       null,
     );
     expect(user.homePath).toBe('/my-patients');
+  });
+
+  it('a role without a home of its own gets one from its permissions', () => {
+    const user = toSessionUser(
+      { ...base, roles: [role('Acompañante', 6, null, ['TEAM_VIEW'])] },
+      null,
+    );
+    expect(user.homePath).toBe('/team');
+    expect(user.permissions).toEqual(['team.view']);
   });
 
   it('uses the preferred name when there is one', () => {

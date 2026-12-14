@@ -103,9 +103,43 @@ model Role {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
-  users UserRole[]
+  users       UserRole[]
+  permissions RolePermission[]
 
   @@map("role")
+}
+
+/// What a role allows (HU-11). The catalog is defined by the system, not
+/// from the screen: a new permission comes with the code that checks it.
+/// The database stores the code the API uses ("team.view").
+enum PermissionCode {
+  TEAM_VIEW               @map("team.view")
+  TEAM_MANAGE             @map("team.manage")
+  ROLES_MANAGE            @map("roles.manage")
+  RECORDS_TREAT           @map("records.treat")
+  RECORDS_VIEW_ALL        @map("records.view_all")
+  ADMISSIONS_REGISTER     @map("admissions.register")
+  PATIENTS_ASSIGN         @map("patients.assign")
+  PATIENTS_REGISTRY       @map("patients.registry")
+  RECORDS_COPY_REQUEST    @map("records.copy_request")
+  RECORDS_COPY_ISSUE      @map("records.copy_issue")
+  DOCUMENTS_OWN           @map("documents.own")
+  DOCUMENTS_FILES         @map("documents.files")
+  DOCUMENTS_INSTITUTIONAL @map("documents.institutional")
+  SUPERVISIONS_REGISTER   @map("supervisions.register")
+  DASHBOARD_VIEW          @map("dashboard.view")
+}
+
+/// A permission a role has (RolXPermiso in the domain model). Unchecking
+/// removes the row; the activity log keeps the list before and after.
+model RolePermission {
+  roleId     String         @map("role_id") @db.Uuid
+  permission PermissionCode
+
+  role Role @relation(fields: [roleId], references: [id])
+
+  @@id([roleId, permission])
+  @@map("role_permission")
 }
 
 model UserRole {
