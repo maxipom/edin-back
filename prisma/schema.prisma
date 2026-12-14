@@ -15,14 +15,16 @@ datasource db {
 
 // ── People and access ───────────────────────────────────────────────────
 
-/// A person. For now only what login needs; the rest (national ID, address,
-/// pronouns…) comes with team management.
+/// A person. For now only what login and the team need; the rest (national
+/// ID, address…) comes with the professional file.
 model Person {
   id            String   @id @default(uuid()) @db.Uuid
   firstName     String   @map("first_name")
   lastName      String   @map("last_name")
   /// Name they prefer to be called by; falls back to `firstName`.
   preferredName String?  @map("preferred_name")
+  /// "Ella", "Él", "Elle"… Shown in "Mi perfil" (HU-51).
+  pronouns      String?
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 

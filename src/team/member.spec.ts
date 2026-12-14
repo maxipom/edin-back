@@ -90,6 +90,7 @@ function row(overrides: {
       firstName: 'Ana María',
       lastName: 'Gómez',
       preferredName: overrides.preferredName ?? null,
+      pronouns: null,
       createdAt: NOW,
       updatedAt: NOW,
     },

@@ -17,6 +17,7 @@ const base = {
     firstName: 'Sofía',
     lastName: 'Medina',
     preferredName: null,
+    pronouns: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   },
