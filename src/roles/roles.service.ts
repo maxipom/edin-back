@@ -22,6 +22,7 @@ import {
   type RoleKey,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { TEAM_MEMBERS } from '../team/member.js';
 import { roleNameKey } from './role-name.js';
 import type { RoleInput } from './roles.schemas.js';
 
@@ -58,8 +59,8 @@ export interface RoleDetail extends RoleSummary {
   documentTypes: RoleDocumentTypeOption[];
 }
 
-/** Who counts as "having" a role. */
-export const ROLE_HOLDERS = {} satisfies Prisma.UserWhereInput;
+/** Who counts as "having" a role: everyone on the team, also disabled. */
+export const ROLE_HOLDERS = TEAM_MEMBERS;
 
 /** Document types that can be required: professional and active. */
 const REQUIRABLE = {

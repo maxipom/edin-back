@@ -21,7 +21,13 @@ import { MailSender } from '../mail/mail-sender.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { invitationEmail } from './invitation-email.js';
 import { AreasService, type Option } from '../areas/areas.service.js';
-import { type Member, memberInclude, sortMembers, toMember } from './member.js';
+import {
+  type Member,
+  memberInclude,
+  sortMembers,
+  TEAM_MEMBERS,
+  toMember,
+} from './member.js';
 import type { InviteMemberInput } from './team.schemas.js';
 
 export type { Member, Option };
@@ -71,7 +77,10 @@ export class TeamService {
    * and filters happen in the front end: the center has about 15 people.
    */
   async members(): Promise<Member[]> {
-    const rows = await this.prisma.user.findMany({ include: memberInclude });
+    const rows = await this.prisma.user.findMany({
+      where: TEAM_MEMBERS,
+      include: memberInclude,
+    });
     const now = new Date();
     return sortMembers(rows.map((row) => toMember(row, now)));
   }

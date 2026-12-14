@@ -43,6 +43,7 @@ function row(overrides: {
     status: overrides.status ?? 'ACTIVE',
     failedAttempts: 0,
     passwordLockedAt: null,
+    disabledAt: null,
     createdAt: NOW,
     updatedAt: NOW,
     person: {

@@ -39,6 +39,9 @@ enum UserStatus {
   ACTIVE
   /// Soft delete: cannot log in, but their data and signatures stay (ADR-005).
   DISABLED
+  /// The invitation was cancelled before the first login (HU-08): out of
+  /// Equipo, link dead. Inviting the email again reuses this row.
+  INVITATION_CANCELLED
 }
 
 /// Account a team member uses to log in.
@@ -55,6 +58,9 @@ model User {
   /// When set, password login (and signing) are paused until the user
   /// creates a new password via "Forgot my password" (HU-01, criterion 5).
   passwordLockedAt DateTime?  @map("password_locked_at")
+  /// "Acceso deshabilitado desde el [fecha]" (HU-06, HU-08). Null unless
+  /// the status is DISABLED.
+  disabledAt       DateTime?  @map("disabled_at")
   createdAt        DateTime   @default(now()) @map("created_at")
   updatedAt        DateTime   @updatedAt @map("updated_at")
 

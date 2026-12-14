@@ -55,8 +55,16 @@ export type MemberRow = Prisma.UserGetPayload<{
   include: typeof memberInclude;
 }>;
 
+/** Users that are on the team: everyone but cancelled invitations (HU-08). */
+export const TEAM_MEMBERS = {
+  status: { not: 'INVITATION_CANCELLED' },
+} satisfies Prisma.UserWhereInput;
+
 export function toMember(row: MemberRow, now: Date): Member {
   const invitation = row.invitations[0];
+  if (row.status === 'INVITATION_CANCELLED') {
+    throw new Error('A cancelled invitation is not a team member');
+  }
   let status: MemberStatus = row.status;
   if (
     status === 'INVITATION_PENDING' &&

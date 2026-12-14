@@ -130,6 +130,10 @@ export class AuthService implements OnModuleInit {
     if (user.status === 'INVITATION_PENDING') {
       return reject('INVITATION_PENDING', 'invitation pending');
     }
+    if (user.status !== 'ACTIVE') {
+      // Fail closed for any status added later (e.g. INVITATION_CANCELLED).
+      return reject('INVALID_CREDENTIALS', `status ${user.status}`);
+    }
 
     // If a hash was created with outdated parameters, upgrade it now that we
     // have the plain-text password (argon2 recommends rehashing on login).
@@ -195,7 +199,8 @@ export class AuthService implements OnModuleInit {
         `unverified email: ${maskEmail(email)}`,
       );
     }
-    if (!user) {
+    // A cancelled invitation is as if it never existed (HU-08).
+    if (!user || user.status === 'INVITATION_CANCELLED') {
       return reject(
         'GOOGLE_ACCOUNT_NOT_FOUND',
         `unknown email: ${maskEmail(email)}`,
@@ -206,6 +211,10 @@ export class AuthService implements OnModuleInit {
     }
     if (user.status === 'INVITATION_PENDING') {
       return reject('INVITATION_PENDING', 'invitation pending');
+    }
+    if (user.status !== 'ACTIVE') {
+      // Fail closed for any status added later (e.g. INVITATION_CANCELLED).
+      return reject('INVALID_CREDENTIALS', `status ${user.status}`);
     }
     return toSessionUser(user, (await this.terms.current())?.id ?? null);
   }
