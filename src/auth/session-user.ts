@@ -62,7 +62,7 @@ export function toSessionUser(
     lastName: user.person.lastName,
     roles: roles.map((r) => r.name),
     permissions: permissionsOf(roles.map((r) => r.name)),
-    homePath: roles[0]?.homePath ?? '/',
+    homePath: roles.find((r) => r.homePath !== null)?.homePath ?? '/',
     pendingTerms:
       currentTermsId !== null &&
       !user.termsAcceptances.some((a) => a.termsVersionId === currentTermsId),

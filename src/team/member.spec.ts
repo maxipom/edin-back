@@ -17,7 +17,18 @@ function row(overrides: {
   const role = (r: { name: string; priority: number }) => ({
     userId: 'u1',
     roleId: r.name,
-    role: { id: r.name, name: r.name, priority: r.priority, homePath: '/' },
+    role: {
+      id: r.name,
+      name: r.name,
+      nameKey: r.name.toLowerCase(),
+      description: null,
+      key: null,
+      active: true,
+      priority: r.priority,
+      homePath: '/',
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
   });
   const area = (name: string) => ({
     userId: 'u1',

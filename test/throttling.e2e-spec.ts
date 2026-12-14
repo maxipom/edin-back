@@ -70,16 +70,6 @@ describe('Rate limits (e2e)', () => {
     await app.init();
     prisma = app.get(PrismaService);
 
-    for (const [name, priority, homePath] of [
-      ['Dirección', 1, '/dashboard'],
-      ['Terapeuta', 3, '/my-patients'],
-    ] as const) {
-      await prisma.role.upsert({
-        where: { name },
-        update: {},
-        create: { name, priority, homePath },
-      });
-    }
     await prepareUser(DIRECTOR, 'Dirección');
     await prepareUser(THERAPIST, 'Terapeuta');
     directorCookie = await loginCookie(DIRECTOR);

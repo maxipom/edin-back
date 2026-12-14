@@ -72,15 +72,36 @@ model User {
   @@map("app_user")
 }
 
-/// Role in the center (Dirección, Coordinación, Terapeuta, Secretaría…).
-/// Role permissions come with the "Manage roles" story.
+/// Fixed roles the code relies on, whatever their name says (HU-10): the
+/// name can be edited, so rules never look roles up by name.
+enum RoleKey {
+  /// Dirección: can't be deactivated and always manages roles (HU-10, HU-11).
+  DIRECTION
+  /// Terapeuta: the role that sees patients.
+  THERAPIST
+}
+
+/// Role in the center (Dirección, Coordinación, Terapeuta, Admisión,
+/// Secretaría…). The base roles come with the HU-10 migration; Dirección
+/// creates the rest from "Roles y permisos".
 model Role {
-  id       String @id @default(uuid()) @db.Uuid
-  name     String @unique
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  /// The name without accents, lowercase and trimmed: two roles can't differ
+  /// only in that (HU-10, criterion 4).
+  nameKey     String   @unique @map("name_key")
+  description String?
+  /// Only for the base roles the code relies on.
+  key         RoleKey? @unique
+  /// Soft delete (ADR-005): an inactive role isn't offered or listed.
+  active      Boolean  @default(true)
   /// Used to pick the home page for users with several roles: lower = broader scope.
-  priority Int
-  /// Front-end home route for this role, e.g. "/dashboard".
-  homePath String @map("home_path")
+  priority    Int
+  /// Front-end home route for this role, e.g. "/dashboard". Null: picked
+  /// from the role's permissions.
+  homePath    String?  @map("home_path")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
   users UserRole[]
 

@@ -21,10 +21,21 @@ const base = {
   termsAcceptances: [{ termsVersionId: 'old' }],
 };
 
-const role = (name: string, priority: number, homePath: string) => ({
+const role = (name: string, priority: number, homePath: string | null) => ({
   userId: 'u1',
   roleId: name,
-  role: { id: name, name, priority, homePath },
+  role: {
+    id: name,
+    name,
+    nameKey: name.toLowerCase(),
+    description: null,
+    key: null,
+    active: true,
+    priority,
+    homePath,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  },
 });
 
 describe('toSessionUser', () => {
@@ -41,6 +52,20 @@ describe('toSessionUser', () => {
     );
     expect(user.homePath).toBe('/dashboard');
     expect(user.roles).toEqual(['Dirección', 'Terapeuta']);
+  });
+
+  it('skips roles without a home of their own', () => {
+    const user = toSessionUser(
+      {
+        ...base,
+        roles: [
+          role('Admisión', 4, null),
+          role('Terapeuta', 3, '/my-patients'),
+        ],
+      },
+      null,
+    );
+    expect(user.homePath).toBe('/my-patients');
   });
 
   it('uses the preferred name when there is one', () => {

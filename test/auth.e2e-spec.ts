@@ -20,10 +20,8 @@ describe('Authentication (e2e)', () => {
   let hash: string;
 
   async function prepareUser(email: string, status: UserStatus) {
-    const role = await prisma.role.upsert({
+    const role = await prisma.role.findUniqueOrThrow({
       where: { name: 'Terapeuta' },
-      update: {},
-      create: { name: 'Terapeuta', priority: 3, homePath: '/my-patients' },
     });
     const data = {
       status,

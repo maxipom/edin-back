@@ -36,21 +36,5 @@ export default async function setup(): Promise<void> {
     env: { ...process.env, DATABASE_URL: url },
     stdio: 'inherit',
   });
-
-  // Several spec files upsert these roles in parallel: on an empty database
-  // (always, in CI) two inserts race and one fails on the unique name.
-  // Creating them once here, before any file runs, avoids it.
-  const db = new pg.Client({ connectionString: url });
-  await db.connect();
-  try {
-    await db.query(
-      `INSERT INTO role (id, name, priority, home_path) VALUES
-         (gen_random_uuid(), 'Dirección', 1, '/dashboard'),
-         (gen_random_uuid(), 'Coordinación', 2, '/team'),
-         (gen_random_uuid(), 'Terapeuta', 3, '/my-patients')
-       ON CONFLICT (name) DO NOTHING`,
-    );
-  } finally {
-    await db.end();
-  }
+  // The base roles (Dirección, Terapeuta…) come with the HU-10 migration.
 }

@@ -95,15 +95,11 @@ describe('Team · invite member (e2e)', () => {
     await app.init();
     prisma = app.get(PrismaService);
 
-    ({ id: directorRoleId } = await prisma.role.upsert({
+    ({ id: directorRoleId } = await prisma.role.findUniqueOrThrow({
       where: { name: 'Dirección' },
-      update: {},
-      create: { name: 'Dirección', priority: 1, homePath: '/dashboard' },
     }));
-    ({ id: therapistRoleId } = await prisma.role.upsert({
+    ({ id: therapistRoleId } = await prisma.role.findUniqueOrThrow({
       where: { name: 'Terapeuta' },
-      update: {},
-      create: { name: 'Terapeuta', priority: 3, homePath: '/my-patients' },
     }));
     ({ id: areaId } = await prisma.area.upsert({
       where: { name: 'Psicología' },
@@ -288,7 +284,11 @@ describe('Team · invite member (e2e)', () => {
       .get('/auth/me')
       .set('Cookie', directorCookie)
       .expect(200);
-    expect(res.body.user.permissions).toEqual(['team.invite', 'team.view']);
+    expect(res.body.user.permissions).toEqual([
+      'roles.manage',
+      'team.invite',
+      'team.view',
+    ]);
   });
   it('if the email fails: 503 MAIL_FAILED, the member stays and can be resent', async () => {
     const send = vi
