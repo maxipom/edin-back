@@ -1,20 +1,43 @@
+import type { PermissionCode } from '../generated/prisma/client.js';
 import {
   type Member,
   type MemberRow,
   sortMembers,
   toMember,
+  toMemberDetail,
 } from './member.js';
+
+type RoleSpec = {
+  name: string;
+  priority: number;
+  documents?: string[];
+  permissions?: PermissionCode[];
+};
+
+/** Document types by name, with their screen position. */
+const DOC_ORDER = ['Acuerdo de trabajo', 'Título profesional', 'Matrícula'];
+const docType = (name: string) => ({
+  id: name,
+  name,
+  scope: 'PROFESSIONAL' as const,
+  signers: [],
+  expires: false,
+  position: DOC_ORDER.indexOf(name) + 1,
+  active: true,
+  createdAt: NOW,
+  updatedAt: NOW,
+});
 
 const NOW = new Date('2026-12-11T12:00:00Z');
 
 function row(overrides: {
   status?: MemberRow['status'];
   preferredName?: string | null;
-  roles?: { name: string; priority: number }[];
+  roles?: RoleSpec[];
   areas?: string[];
   invitationExpiresAt?: Date;
 }): MemberRow {
-  const role = (r: { name: string; priority: number }) => ({
+  const role = (r: RoleSpec) => ({
     userId: 'u1',
     roleId: r.name,
     role: {
@@ -28,6 +51,15 @@ function row(overrides: {
       homePath: '/',
       createdAt: NOW,
       updatedAt: NOW,
+      permissions: (r.permissions ?? []).map((permission) => ({
+        roleId: r.name,
+        permission,
+      })),
+      documentTypes: (r.documents ?? []).map((d) => ({
+        roleId: r.name,
+        documentTypeId: d,
+        documentType: docType(d),
+      })),
     },
   });
   const area = (name: string) => ({
@@ -72,6 +104,57 @@ function row(overrides: {
       : [],
   };
 }
+
+describe('professional file (HU-06, HU-09, HU-12)', () => {
+  const twoRoles = [
+    {
+      name: 'Terapeuta',
+      priority: 3,
+      documents: ['Matrícula', 'Acuerdo de trabajo'],
+      permissions: ['RECORDS_TREAT' as const],
+    },
+    { name: 'Admisión', priority: 4, documents: ['Acuerdo de trabajo'] },
+  ];
+
+  it('adds up the documents of every role, each once, in screen order', () => {
+    const detail = toMemberDetail(row({ roles: twoRoles }), NOW, 'u0');
+    expect(detail.file.map((f) => f.name)).toEqual([
+      'Acuerdo de trabajo',
+      'Matrícula',
+    ]);
+    expect(detail.file.every((f) => f.status === 'MISSING')).toBe(true);
+    expect(detail.treatsPatients).toBe(true);
+    expect(detail.isSelf).toBe(false);
+    expect(detail.pending).toEqual([{ kind: 'FILE_MISSING', count: 2 }]);
+    expect(detail.pendingDetails.map((p) => p.name)).toEqual([
+      'Acuerdo de trabajo',
+      'Matrícula',
+    ]);
+  });
+
+  it('only active members have pending items', () => {
+    const disabled = toMemberDetail(
+      row({ roles: twoRoles, status: 'DISABLED' }),
+      NOW,
+      'u1',
+    );
+    expect(disabled.pending).toEqual([]);
+    expect(disabled.pendingDetails).toEqual([]);
+    expect(disabled.file).toHaveLength(2);
+    expect(disabled.isSelf).toBe(true);
+  });
+
+  it('a role without documents or patients', () => {
+    const detail = toMemberDetail(
+      row({ roles: [{ name: 'Secretaría', priority: 5 }] }),
+      NOW,
+      'u0',
+    );
+    expect(detail.file).toEqual([]);
+    expect(detail.pending).toEqual([]);
+    expect(detail.treatsPatients).toBe(false);
+  });
+});
 
 describe('toMember', () => {
   it('shows the preferred name and keeps the registered one for the search', () => {

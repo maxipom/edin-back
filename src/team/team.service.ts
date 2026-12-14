@@ -25,12 +25,14 @@ import {
   type Member,
   memberInclude,
   sortMembers,
+  type MemberDetail,
   TEAM_MEMBERS,
   toMember,
+  toMemberDetail,
 } from './member.js';
 import type { InviteMemberInput } from './team.schemas.js';
 
-export type { Member, Option };
+export type { Member, MemberDetail, Option };
 
 /** A role in the roles field (HU-09, criterion 2): name and description. */
 export interface RoleOption extends Option {
@@ -83,6 +85,21 @@ export class TeamService {
     });
     const now = new Date();
     return sortMembers(rows.map((row) => toMember(row, now)));
+  }
+
+  /**
+   * The member page (HU-06). 404 for unknown ids and cancelled invitations,
+   * which are no longer on the team.
+   */
+  async member(userId: string, viewer: SessionUser): Promise<MemberDetail> {
+    const row = await this.prisma.user.findFirst({
+      where: { id: userId, ...TEAM_MEMBERS },
+      include: memberInclude,
+    });
+    if (!row) {
+      throw new NotFoundException({ statusCode: 404, code: 'NOT_FOUND' });
+    }
+    return toMemberDetail(row, new Date(), viewer.id);
   }
 
   /**

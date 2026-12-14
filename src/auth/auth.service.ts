@@ -132,7 +132,7 @@ export class AuthService implements OnModuleInit {
     }
     if (user.status !== 'ACTIVE') {
       // Fail closed for any status added later (e.g. INVITATION_CANCELLED).
-      return reject('INVALID_CREDENTIALS', `status ${user.status}`);
+      return reject('INVALID_CREDENTIALS', 'status not active');
     }
 
     // If a hash was created with outdated parameters, upgrade it now that we
@@ -214,7 +214,7 @@ export class AuthService implements OnModuleInit {
     }
     if (user.status !== 'ACTIVE') {
       // Fail closed for any status added later (e.g. INVITATION_CANCELLED).
-      return reject('INVALID_CREDENTIALS', `status ${user.status}`);
+      return reject('INVALID_CREDENTIALS', 'status not active');
     }
     return toSessionUser(user, (await this.terms.current())?.id ?? null);
   }

@@ -46,11 +46,18 @@ export async function prepareMember(
     status === 'INVITATION_PENDING' ? null : await argon2.hash(PASSWORD);
   const user = await prisma.user.upsert({
     where: { email },
-    update: { status, passwordHash, failedAttempts: 0, passwordLockedAt: null },
+    update: {
+      status,
+      passwordHash,
+      failedAttempts: 0,
+      passwordLockedAt: null,
+      disabledAt: status === 'DISABLED' ? new Date() : null,
+    },
     create: {
       email,
       status,
       passwordHash,
+      disabledAt: status === 'DISABLED' ? new Date() : null,
       person: { create: { firstName, lastName } },
     },
   });

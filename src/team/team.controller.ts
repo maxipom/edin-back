@@ -20,7 +20,12 @@ import {
   inviteMemberSchema,
 } from './team.schemas.js';
 import { InvitationRateLimit } from '../throttling/rate-limits.js';
-import { type Member, type Option, TeamService } from './team.service.js';
+import {
+  type Member,
+  type MemberDetail,
+  type Option,
+  TeamService,
+} from './team.service.js';
 
 /** "Gestión de equipo" module (ADR-001). */
 @Controller('team')
@@ -33,6 +38,19 @@ export class TeamController {
   @RequirePermission('team.view')
   members(): Promise<Member[]> {
     return this.team.members();
+  }
+
+  /**
+   * GET /team/members/:userId → the member page (HU-06).
+   * 404 → { code: "NOT_FOUND" } (old link, cancelled invitation).
+   */
+  @Get('members/:userId')
+  @RequirePermission('team.view')
+  member(
+    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @CurrentSession() session: ValidSession,
+  ): Promise<MemberDetail> {
+    return this.team.member(userId, session.user);
   }
 
   /** GET /team/options → roles and areas for the invitation form. */
