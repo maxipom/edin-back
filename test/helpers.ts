@@ -33,12 +33,9 @@ export async function prepareMember(
   prisma: PrismaService,
   email: string,
   roleNames: string[],
-  {
-    status = 'ACTIVE',
-    firstName = 'Test',
-    lastName = 'E2e',
-  }: { status?: UserStatus; firstName?: string; lastName?: string } = {},
+  names: { status?: UserStatus; firstName?: string; lastName?: string } = {},
 ) {
+  const { status = 'ACTIVE', firstName = 'Test', lastName = 'E2e' } = names;
   const roles = await prisma.role.findMany({
     where: { name: { in: roleNames } },
   });
@@ -52,6 +49,10 @@ export async function prepareMember(
       failedAttempts: 0,
       passwordLockedAt: null,
       disabledAt: status === 'DISABLED' ? new Date() : null,
+      // Names given by the test win over what an earlier run left.
+      ...(names.firstName || names.lastName
+        ? { person: { update: { firstName, lastName } } }
+        : {}),
     },
     create: {
       email,

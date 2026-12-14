@@ -34,3 +34,11 @@ export const inviteMemberSchema = z.object({
 export { fieldValidationPipe } from '../common/field-validation.pipe.js';
 
 export type InviteMemberInput = z.infer<typeof inviteMemberSchema>;
+
+/**
+ * Body of PATCH /team/members/:userId (HU-07, criterion 2): the same fields
+ * and rules as inviting. The email only changes for pending invitations.
+ */
+export const updateMemberSchema = inviteMemberSchema;
+
+export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;

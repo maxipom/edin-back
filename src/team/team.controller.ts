@@ -5,6 +5,7 @@ import {
   HttpCode,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Req,
   UseGuards,
@@ -18,6 +19,8 @@ import {
   fieldValidationPipe,
   type InviteMemberInput,
   inviteMemberSchema,
+  type UpdateMemberInput,
+  updateMemberSchema,
 } from './team.schemas.js';
 import { InvitationRateLimit } from '../throttling/rate-limits.js';
 import {
@@ -51,6 +54,25 @@ export class TeamController {
     @CurrentSession() session: ValidSession,
   ): Promise<MemberDetail> {
     return this.team.member(userId, session.user);
+  }
+
+  /**
+   * PATCH /team/members/:userId { firstName, lastName, email, roleIds, areaIds }
+   * → { member, invitationResent } (HU-07).
+   * 400/422 → { code: "VALIDATION", fields } (email "LOCKED" if not invited)
+   * 409 → { fields: { roleIds: "LAST_DIRECTION" } } or { code: "EMAIL_TAKEN" }
+   * 503 → { code: "MAIL_FAILED" }: saved, but the new invitation didn't go out.
+   */
+  @Patch('members/:userId')
+  @RequirePermission('team.manage')
+  update(
+    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @Body({ schema: updateMemberSchema, pipes: [fieldValidationPipe] })
+    body: UpdateMemberInput,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<{ member: MemberDetail; invitationResent: boolean }> {
+    return this.team.update(userId, body, session.user, originOf(req));
   }
 
   /** GET /team/options → roles and areas for the invitation form. */

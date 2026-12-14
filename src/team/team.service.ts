@@ -26,11 +26,12 @@ import {
   memberInclude,
   sortMembers,
   type MemberDetail,
+  type MemberRow,
   TEAM_MEMBERS,
   toMember,
   toMemberDetail,
 } from './member.js';
-import type { InviteMemberInput } from './team.schemas.js';
+import type { InviteMemberInput, UpdateMemberInput } from './team.schemas.js';
 
 export type { Member, MemberDetail, Option };
 
@@ -193,6 +194,108 @@ export class TeamService {
   }
 
   /**
+   * "Modificar integrante" (HU-07). Names, roles and areas always; the
+   * email only while the invitation is pending or expired, and then the
+   * invitation is resent to the new address (criterion 4). Runs under a
+   * lock on the user's row, so two edits don't mix. Role changes apply on
+   * the member's next request: sessions read permissions from the database.
+   */
+  async update(
+    userId: string,
+    input: UpdateMemberInput,
+    actor: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<{ member: MemberDetail; invitationResent: boolean }> {
+    const { before, after, emailChanged } = await this.prisma.$transaction(
+      async (tx) => {
+        const [locked] = await tx.$queryRaw<{ status: string }[]>`
+          SELECT status FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
+        if (!locked || locked.status === 'INVITATION_CANCELLED') {
+          throw new NotFoundException({ statusCode: 404, code: 'NOT_FOUND' });
+        }
+        const before = await tx.user.findUniqueOrThrow({
+          where: { id: userId },
+          include: memberInclude,
+        });
+        const emailChanged = input.email !== before.email;
+        if (emailChanged && before.status !== 'INVITATION_PENDING') {
+          // Criterion 3: it's the address they log in with.
+          throw invalidField('email', 'LOCKED');
+        }
+
+        const [roles, areas] = await Promise.all([
+          tx.role.findMany({
+            where: { id: { in: input.roleIds }, active: true },
+          }),
+          tx.area.findMany({
+            where: { id: { in: input.areaIds }, active: true },
+          }),
+        ]);
+        if (roles.length !== new Set(input.roleIds).size) {
+          throw invalidField('roleIds');
+        }
+        if (areas.length !== new Set(input.areaIds).size) {
+          throw invalidField('areaIds');
+        }
+        await keepOneDirection(tx, before, roles);
+
+        if (emailChanged) {
+          const taken = await tx.user.findUnique({
+            where: { email: input.email },
+            select: { id: true, status: true },
+          });
+          if (taken) throw emailTaken(taken);
+        }
+        await tx.person.update({
+          where: { id: before.personId },
+          data: { firstName: input.firstName, lastName: input.lastName },
+        });
+        await tx.user.update({
+          where: { id: userId },
+          data: { email: input.email },
+        });
+        await tx.userRole.deleteMany({
+          where: { userId, roleId: { notIn: roles.map((r) => r.id) } },
+        });
+        await tx.userRole.createMany({
+          data: roles.map((r) => ({ userId, roleId: r.id })),
+          skipDuplicates: true,
+        });
+        await tx.userArea.deleteMany({
+          where: { userId, areaId: { notIn: areas.map((a) => a.id) } },
+        });
+        await tx.userArea.createMany({
+          data: areas.map((a) => ({ userId, areaId: a.id })),
+          skipDuplicates: true,
+        });
+        const after = await tx.user.findUniqueOrThrow({
+          where: { id: userId },
+          include: memberInclude,
+        });
+        return { before, after, emailChanged };
+      },
+    );
+
+    const changes = memberChanges(before, after);
+    if (changes) {
+      await this.recordSafely({
+        actorId: actor.personId,
+        action: 'member_updated',
+        entity: 'User',
+        entityId: userId,
+        outcome: 'success',
+        details: JSON.stringify(changes),
+        origin,
+      });
+    }
+    if (emailChanged) await this.resend(userId, actor, origin);
+    return {
+      member: await this.member(userId, actor),
+      invitationResent: emailChanged,
+    };
+  }
+
+  /**
    * Resends the invitation (HU-02, criterion 11): new link, the previous one
    * stops working and the 7 days start again. On purpose, the old link is
    * superseded before sending: if the email then fails (503), the person has
@@ -327,6 +430,31 @@ export class TeamService {
   }
 }
 
+/**
+ * "Tiene que haber al menos una persona con el rol Dirección" (HU-07,
+ * criterion 6): an active member can't lose Dirección if nobody else
+ * active has it. Locks the Dirección role row, so two people can't remove
+ * it from each other at the same time.
+ */
+export async function keepOneDirection(
+  tx: Pick<Prisma.TransactionClient, '$queryRaw' | 'user'>,
+  before: MemberRow,
+  roles: { key: string | null }[],
+): Promise<void> {
+  const had = before.roles.some(({ role }) => role.key === 'DIRECTION');
+  const keeps = roles.some((r) => r.key === 'DIRECTION');
+  if (!had || keeps || before.status !== 'ACTIVE') return;
+  await tx.$queryRaw`SELECT id FROM role WHERE key = 'DIRECTION' FOR UPDATE`;
+  const others = await tx.user.count({
+    where: {
+      id: { not: before.id },
+      status: 'ACTIVE',
+      roles: { some: { role: { key: 'DIRECTION' } } },
+    },
+  });
+  if (others === 0) throw invalidField('roleIds', 'LAST_DIRECTION', 409);
+}
+
 /** Random link token. Only its hash goes to the database. */
 function newToken(): string {
   return randomBytes(32).toString('base64url');
@@ -342,12 +470,36 @@ function emailTaken(user: { id: string; status: string }) {
   });
 }
 
-function invalidField(field: string) {
-  return new UnprocessableEntityException({
-    statusCode: 422,
+function invalidField(field: string, reason = 'INVALID', status = 422) {
+  const body = {
+    statusCode: status,
     code: 'VALIDATION',
-    fields: { [field]: 'INVALID' },
+    fields: { [field]: reason },
+  };
+  return status === 409
+    ? new ConflictException(body)
+    : new UnprocessableEntityException(body);
+}
+
+/** What changed, for the activity log (HU-07, criterion 11). Null: nothing. */
+function memberChanges(before: MemberRow, after: MemberRow) {
+  const view = (row: MemberRow) => ({
+    firstName: row.person.firstName,
+    lastName: row.person.lastName,
+    email: row.email,
+    roles: row.roles.map(({ role }) => role.name).sort(),
+    areas: row.areas.map(({ area }) => area.name).sort(),
   });
+  const b = view(before);
+  const a = view(after);
+  const changed = (Object.keys(b) as (keyof typeof b)[]).filter(
+    (k) => JSON.stringify(b[k]) !== JSON.stringify(a[k]),
+  );
+  if (changed.length === 0) return null;
+  return {
+    before: Object.fromEntries(changed.map((k) => [k, b[k]])),
+    after: Object.fromEntries(changed.map((k) => [k, a[k]])),
+  };
 }
 
 function isUniqueViolation(err: unknown): boolean {
