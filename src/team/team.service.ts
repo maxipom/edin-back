@@ -26,6 +26,11 @@ import type { InviteMemberInput } from './team.schemas.js';
 
 export type { Member, Option };
 
+/** A role in the roles field (HU-09, criterion 2): name and description. */
+export interface RoleOption extends Option {
+  description: string | null;
+}
+
 /** The invitation link works for 7 days (HU-02, criterion 10). */
 export const INVITATION_TTL_MS = 7 * 24 * 60 * 60_000;
 
@@ -44,12 +49,16 @@ export class TeamService {
     this.frontendUrl = config.get('FRONTEND_URL', { infer: true });
   }
 
-  /** Roles and active areas for the invitation form. */
-  async options(): Promise<{ roles: Option[]; areas: Option[] }> {
+  /**
+   * Active roles and areas for the invite and edit forms. Deactivated roles
+   * don't show up (HU-09, criterion 3).
+   */
+  async options(): Promise<{ roles: RoleOption[]; areas: Option[] }> {
     const [roles, areas] = await Promise.all([
       this.prisma.role.findMany({
-        orderBy: { priority: 'asc' },
-        select: { id: true, name: true },
+        where: { active: true },
+        orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }],
+        select: { id: true, name: true, description: true },
       }),
       this.areas.active(),
     ]);
@@ -85,7 +94,9 @@ export class TeamService {
     if (existing) throw emailTaken(existing);
 
     const [roles, areas] = await Promise.all([
-      this.prisma.role.findMany({ where: { id: { in: input.roleIds } } }),
+      this.prisma.role.findMany({
+        where: { id: { in: input.roleIds }, active: true },
+      }),
       this.prisma.area.findMany({
         where: { id: { in: input.areaIds }, active: true },
       }),
@@ -132,6 +143,19 @@ export class TeamService {
       }
       throw err;
     }
+    // HU-09, criterion 6: role assignments go to the log, also the first.
+    await this.recordSafely({
+      actorId: inviter.personId,
+      action: 'member_roles_updated',
+      entity: 'User',
+      entityId: userId,
+      outcome: 'success',
+      details: JSON.stringify({
+        before: { roles: [] },
+        after: { roles: roles.map((r) => r.name) },
+      }),
+      origin,
+    });
 
     return this.sendInvitation(
       userId,

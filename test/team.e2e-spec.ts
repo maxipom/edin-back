@@ -280,6 +280,48 @@ describe('Team · invite member (e2e)', () => {
     );
   });
 
+  it('roles field: active roles with description; deactivated ones are rejected (HU-09)', async () => {
+    const stamp = Date.now();
+    const retired = await prisma.role.create({
+      data: {
+        name: `E2e Retirado ${stamp}`,
+        nameKey: `e2e retirado ${stamp}`,
+        priority: 1000,
+        active: false,
+      },
+    });
+    const res = await request(app.getHttpServer())
+      .get('/team/options')
+      .set('Cookie', directorCookie)
+      .expect(200);
+    const roles = res.body.roles as { id: string; description: unknown }[];
+    expect(roles.some((r) => r.id === retired.id)).toBe(false);
+    expect(roles.find((r) => r.id === therapistRoleId)?.description).toBe(
+      'Atiende pacientes y escribe sus historias clínicas.',
+    );
+
+    const rejected = await invite({
+      ...valid(),
+      roleIds: [therapistRoleId, retired.id],
+    }).expect(422);
+    expect(rejected.body.fields).toEqual({ roleIds: 'INVALID' });
+  });
+
+  it('several roles at once, and the assignment goes to the log (HU-09)', async () => {
+    const created = await invite({
+      ...valid(),
+      roleIds: [therapistRoleId, directorRoleId],
+    }).expect(201);
+    expect(created.body.roles).toEqual(['Dirección', 'Terapeuta']);
+    const log = await prisma.activityLog.findFirstOrThrow({
+      where: { action: 'member_roles_updated', entityId: created.body.userId },
+    });
+    expect(JSON.parse(log.details!)).toEqual({
+      before: { roles: [] },
+      after: { roles: expect.arrayContaining(['Dirección', 'Terapeuta']) },
+    });
+  });
+
   it('the session tells the front end the user permissions', async () => {
     const res = await request(app.getHttpServer())
       .get('/auth/me')
