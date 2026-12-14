@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -14,6 +15,8 @@ import {
   permissionsOf,
 } from '../auth/permissions.js';
 import {
+  type DocumentSigner,
+  type DocumentType,
   type PermissionCode,
   Prisma,
   type RoleKey,
@@ -31,6 +34,19 @@ export interface RoleSummary {
   memberCount: number;
   /** Dirección: can't be deactivated (criterion 9). */
   isDirection: boolean;
+  /** "Documentos requeridos (5)" (HU-12). */
+  requiredDocumentCount: number;
+}
+
+/** A row of the "Documentos requeridos" tab (HU-12). */
+export interface RoleDocumentTypeOption {
+  id: string;
+  name: string;
+  /** Empty: "No lleva firma". */
+  signers: DocumentSigner[];
+  expires: boolean;
+  /** Checked: everyone with the role must have it in their file. */
+  required: boolean;
 }
 
 /** The role page (HU-10, criterion 5; HU-11). */
@@ -38,18 +54,32 @@ export interface RoleDetail extends RoleSummary {
   permissions: Permission[];
   /** Checked and disabled in the form: Dirección keeps roles.manage. */
   lockedPermissions: Permission[];
+  /** Every professional document type, in screen order. */
+  documentTypes: RoleDocumentTypeOption[];
 }
 
 /** Who counts as "having" a role. */
 export const ROLE_HOLDERS = {} satisfies Prisma.UserWhereInput;
 
+/** Document types that can be required: professional and active. */
+const REQUIRABLE = {
+  scope: 'PROFESSIONAL',
+  active: true,
+} satisfies Prisma.DocumentTypeWhereInput;
+
 const roleInclude = {
-  _count: { select: { users: { where: { user: ROLE_HOLDERS } } } },
+  _count: {
+    select: {
+      users: { where: { user: ROLE_HOLDERS } },
+      documentTypes: { where: { documentType: REQUIRABLE } },
+    },
+  },
 } satisfies Prisma.RoleInclude;
 
 const roleDetailInclude = {
   ...roleInclude,
   permissions: true,
+  documentTypes: { select: { documentTypeId: true } },
 } satisfies Prisma.RoleInclude;
 
 type RoleRow = Prisma.RoleGetPayload<{ include: typeof roleInclude }>;
@@ -64,9 +94,17 @@ function lockedOf(row: { key: RoleKey | null }): PermissionCode[] {
   return row.key === 'DIRECTION' ? DIRECTION_LOCKED : [];
 }
 
-function toDetail(row: RoleDetailRow): RoleDetail {
+function toDetail(row: RoleDetailRow, catalog: DocumentType[]): RoleDetail {
+  const required = new Set(row.documentTypes.map((d) => d.documentTypeId));
   return {
     ...toSummary(row),
+    documentTypes: catalog.map((d) => ({
+      id: d.id,
+      name: d.name,
+      signers: d.signers,
+      expires: d.expires,
+      required: required.has(d.id),
+    })),
     permissions: permissionsOf([row]),
     lockedPermissions: lockedOf(row).map((code) => PERMISSIONS[code]),
   };
@@ -79,6 +117,7 @@ function toSummary(row: RoleRow): RoleSummary {
     description: row.description,
     memberCount: row._count.users,
     isDirection: row.key === 'DIRECTION',
+    requiredDocumentCount: row._count.documentTypes,
   };
 }
 
@@ -104,7 +143,7 @@ export class RolesService {
   }
 
   async get(id: string): Promise<RoleDetail> {
-    return toDetail(await this.findActive(id));
+    return this.detail(await this.findActive(id));
   }
 
   /** Creates a role (criterion 4). New roles go after the existing ones. */
@@ -136,7 +175,7 @@ export class RolesService {
       }),
       origin,
     });
-    return toDetail(row);
+    return this.detail(row);
   }
 
   /** "Modificar rol" (criterion 6). The log keeps the values before and after. */
@@ -172,7 +211,7 @@ export class RolesService {
         origin,
       });
     }
-    return toDetail(row);
+    return this.detail(row);
   }
 
   /**
@@ -210,7 +249,7 @@ export class RolesService {
       });
       return { before: current, row };
     });
-    const detail = toDetail(row);
+    const detail = await this.detail(row);
     const previous = before.permissions.map((p) => PERMISSIONS[p.permission]);
     if (previous.sort().join() !== detail.permissions.join()) {
       await this.activityLog.record({
@@ -222,6 +261,73 @@ export class RolesService {
         details: JSON.stringify({
           before: { permissions: previous },
           after: { permissions: detail.permissions },
+        }),
+        origin,
+      });
+    }
+    return detail;
+  }
+
+  /**
+   * "Guardar cambios" in the "Documentos requeridos" tab (HU-12). Replaces
+   * the whole set, like permissions; an empty set is valid. Every id must
+   * be an active professional document type (else 400 VALIDATION). Files
+   * and pending items of the people with the role are computed from these
+   * rows, so they update right away.
+   */
+  async setDocumentTypes(
+    id: string,
+    documentTypeIds: string[],
+    actor: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<RoleDetail> {
+    const wanted = [...new Set(documentTypeIds)];
+    const { before, row } = await this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM role WHERE id = ${id}::uuid AND active FOR UPDATE`;
+      if (!locked) throw notFound();
+      const valid = await tx.documentType.count({
+        where: { ...REQUIRABLE, id: { in: wanted } },
+      });
+      if (valid !== wanted.length) {
+        throw new BadRequestException({
+          statusCode: 400,
+          code: 'VALIDATION',
+          fields: { documentTypeIds: 'INVALID' },
+        });
+      }
+      const before = await tx.roleDocumentType.findMany({
+        where: { roleId: id },
+        select: { documentType: { select: { name: true } } },
+      });
+      await tx.roleDocumentType.deleteMany({
+        where: { roleId: id, documentTypeId: { notIn: wanted } },
+      });
+      await tx.roleDocumentType.createMany({
+        data: wanted.map((documentTypeId) => ({ roleId: id, documentTypeId })),
+        skipDuplicates: true,
+      });
+      const row = await tx.role.findUniqueOrThrow({
+        where: { id },
+        include: roleDetailInclude,
+      });
+      return { before, row };
+    });
+    const detail = await this.detail(row);
+    const names = (list: { name: string }[]) =>
+      list.map((d) => d.name).sort((a, b) => a.localeCompare(b, 'es'));
+    const previous = names(before.map((b) => b.documentType));
+    const current = names(detail.documentTypes.filter((d) => d.required));
+    if (previous.join('\n') !== current.join('\n')) {
+      await this.activityLog.record({
+        actorId: actor.personId,
+        action: 'role_document_types_updated',
+        entity: 'Role',
+        entityId: id,
+        outcome: 'success',
+        details: JSON.stringify({
+          before: { documentTypes: previous },
+          after: { documentTypes: current },
         }),
         origin,
       });
@@ -266,6 +372,17 @@ export class RolesService {
       entityId: id,
       outcome: 'success',
       origin,
+    });
+  }
+
+  private async detail(row: RoleDetailRow): Promise<RoleDetail> {
+    return toDetail(row, await this.documentCatalog());
+  }
+
+  private documentCatalog(): Promise<DocumentType[]> {
+    return this.prisma.documentType.findMany({
+      where: REQUIRABLE,
+      orderBy: [{ position: 'asc' }, { name: 'asc' }],
     });
   }
 

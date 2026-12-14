@@ -18,6 +18,8 @@ import { originOf } from '../auth/request-origin.js';
 import type { ValidSession } from '../auth/sessions.service.js';
 import {
   fieldValidationPipe,
+  type RoleDocumentTypesInput,
+  roleDocumentTypesSchema,
   type RoleInput,
   roleInputSchema,
   type RolePermissionsInput,
@@ -93,6 +95,27 @@ export class RolesController {
     return this.roles.setPermissions(
       id,
       body.permissions,
+      session.user,
+      originOf(req),
+    );
+  }
+
+  /**
+   * PUT /roles/:id/document-types { documentTypeIds: [uuid, …] } → the role
+   * with its required documents (HU-12). 400 → { code: "VALIDATION" } for
+   * unknown, inactive or institutional types.
+   */
+  @Put(':id/document-types')
+  setDocumentTypes(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body({ schema: roleDocumentTypesSchema, pipes: [fieldValidationPipe] })
+    body: RoleDocumentTypesInput,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<RoleDetail> {
+    return this.roles.setDocumentTypes(
+      id,
+      body.documentTypeIds,
       session.user,
       originOf(req),
     );

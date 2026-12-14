@@ -47,4 +47,13 @@ export const rolePermissionsSchema = z.object({
 
 export type RolePermissionsInput = z.infer<typeof rolePermissionsSchema>;
 
+/** Body of PUT /roles/:id/document-types (HU-12). Empty list is valid. */
+export const roleDocumentTypesSchema = z.object({
+  documentTypeIds: z
+    .array(z.uuid({ error: 'INVALID' }), { error: 'INVALID' })
+    .max(100, 'INVALID'),
+});
+
+export type RoleDocumentTypesInput = z.infer<typeof roleDocumentTypesSchema>;
+
 export { fieldValidationPipe } from '../common/field-validation.pipe.js';
