@@ -1,9 +1,14 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   ActivityLogService,
   type RequestOrigin,
 } from '../activity-log/activity-log.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { termsPdf } from './terms-pdf.js';
 
 export interface CurrentTerms {
   id: string;
@@ -19,6 +24,36 @@ export interface CurrentTerms {
  * window; until then, it keeps the previous one in force.
  */
 const CACHE_MS = 60_000;
+
+/** The heading of every version (HU-52, criterion 2). */
+export const TERMS_TITLE = 'Términos de uso y firma electrónica';
+
+/** The center works in Argentina: times use its time zone. */
+const TIME_ZONE = 'America/Argentina/Buenos_Aires';
+
+/** A version the person accepted, newest first (HU-52). */
+export interface AcceptedTerms {
+  version: string;
+  title: string;
+  text: string;
+  acceptedAt: string;
+}
+
+/** "Aceptaste esta versión el 10/03/2026 a las 14:32." */
+export function acceptedLine(at: Date): string {
+  const parts = new Intl.DateTimeFormat('es-AR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: TIME_ZONE,
+  }).formatToParts(at);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '';
+  return `Aceptaste esta versión el ${part('day')}/${part('month')}/${part('year')} a las ${part('hour')}:${part('minute')}.`;
+}
 
 /**
  * Terms of use and e-signature (HU-03). The version in force is the newest
@@ -102,5 +137,59 @@ export class TermsService {
       details: `version ${terms.version}`,
       origin,
     });
+  }
+
+  /** "Mi perfil / Términos y condiciones" (HU-52, criteria 2 to 4). */
+  async accepted(userId: string): Promise<AcceptedTerms[]> {
+    const rows = await this.prisma.termsAcceptance.findMany({
+      where: { userId },
+      orderBy: { acceptedAt: 'desc' },
+      include: { termsVersion: true },
+    });
+    return rows.map((r) => ({
+      version: r.termsVersion.version,
+      title: TERMS_TITLE,
+      text: r.termsVersion.text,
+      acceptedAt: r.acceptedAt.toISOString(),
+    }));
+  }
+
+  /**
+   * "Descargar PDF" (criteria 5 and 7): only a version the person accepted.
+   * The download is logged.
+   */
+  async pdf(
+    user: { id: string; personId: string },
+    version: string,
+    origin: RequestOrigin,
+  ): Promise<Buffer> {
+    const acceptance = await this.prisma.termsAcceptance.findFirst({
+      where: { userId: user.id, termsVersion: { version } },
+      include: {
+        termsVersion: true,
+        user: { include: { person: true } },
+      },
+    });
+    if (!acceptance) {
+      throw new NotFoundException({ statusCode: 404, code: 'NOT_FOUND' });
+    }
+    const { person } = acceptance.user;
+    const file = termsPdf({
+      title: TERMS_TITLE,
+      version,
+      personName: `${person.firstName} ${person.lastName}`,
+      acceptedLine: acceptedLine(acceptance.acceptedAt),
+      text: acceptance.termsVersion.text,
+    });
+    await this.activityLog.record({
+      actorId: user.personId,
+      action: 'terms_downloaded',
+      entity: 'TermsVersion',
+      entityId: acceptance.termsVersionId,
+      outcome: 'success',
+      details: `version ${version}`,
+      origin,
+    });
+    return file;
   }
 }
