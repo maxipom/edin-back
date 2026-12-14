@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -19,6 +20,8 @@ import {
   fieldValidationPipe,
   type RoleInput,
   roleInputSchema,
+  type RolePermissionsInput,
+  rolePermissionsSchema,
 } from './roles.schemas.js';
 import {
   type RoleDetail,
@@ -72,6 +75,27 @@ export class RolesController {
     @Req() req: Request,
   ): Promise<RoleDetail> {
     return this.roles.update(id, body, session.user, originOf(req));
+  }
+
+  /**
+   * PUT /roles/:id/permissions { permissions: ["team.view", …] } → the role
+   * with its new permissions (HU-11). 400 → { code: "VALIDATION" } for
+   * unknown codes.
+   */
+  @Put(':id/permissions')
+  setPermissions(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body({ schema: rolePermissionsSchema, pipes: [fieldValidationPipe] })
+    body: RolePermissionsInput,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<RoleDetail> {
+    return this.roles.setPermissions(
+      id,
+      body.permissions,
+      session.user,
+      originOf(req),
+    );
   }
 
   /**

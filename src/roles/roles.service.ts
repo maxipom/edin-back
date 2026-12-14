@@ -8,7 +8,16 @@ import {
   type RequestOrigin,
 } from '../activity-log/activity-log.service.js';
 import type { SessionUser } from '../auth/session-user.js';
-import { Prisma } from '../generated/prisma/client.js';
+import {
+  PERMISSIONS,
+  type Permission,
+  permissionsOf,
+} from '../auth/permissions.js';
+import {
+  type PermissionCode,
+  Prisma,
+  type RoleKey,
+} from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { roleNameKey } from './role-name.js';
 import type { RoleInput } from './roles.schemas.js';
@@ -24,8 +33,12 @@ export interface RoleSummary {
   isDirection: boolean;
 }
 
-/** The role page (HU-10, criterion 5). */
-export type RoleDetail = RoleSummary;
+/** The role page (HU-10, criterion 5; HU-11). */
+export interface RoleDetail extends RoleSummary {
+  permissions: Permission[];
+  /** Checked and disabled in the form: Dirección keeps roles.manage. */
+  lockedPermissions: Permission[];
+}
 
 /** Who counts as "having" a role. */
 export const ROLE_HOLDERS = {} satisfies Prisma.UserWhereInput;
@@ -34,7 +47,30 @@ const roleInclude = {
   _count: { select: { users: { where: { user: ROLE_HOLDERS } } } },
 } satisfies Prisma.RoleInclude;
 
+const roleDetailInclude = {
+  ...roleInclude,
+  permissions: true,
+} satisfies Prisma.RoleInclude;
+
 type RoleRow = Prisma.RoleGetPayload<{ include: typeof roleInclude }>;
+type RoleDetailRow = Prisma.RoleGetPayload<{
+  include: typeof roleDetailInclude;
+}>;
+
+/** Permissions Dirección can't lose (HU-11, criterion 5). */
+const DIRECTION_LOCKED: PermissionCode[] = ['ROLES_MANAGE'];
+
+function lockedOf(row: { key: RoleKey | null }): PermissionCode[] {
+  return row.key === 'DIRECTION' ? DIRECTION_LOCKED : [];
+}
+
+function toDetail(row: RoleDetailRow): RoleDetail {
+  return {
+    ...toSummary(row),
+    permissions: permissionsOf([row]),
+    lockedPermissions: lockedOf(row).map((code) => PERMISSIONS[code]),
+  };
+}
 
 function toSummary(row: RoleRow): RoleSummary {
   return {
@@ -68,7 +104,7 @@ export class RolesService {
   }
 
   async get(id: string): Promise<RoleDetail> {
-    return toSummary(await this.findActive(id));
+    return toDetail(await this.findActive(id));
   }
 
   /** Creates a role (criterion 4). New roles go after the existing ones. */
@@ -86,7 +122,7 @@ export class RolesService {
           description: input.description,
           priority: (last._max.priority ?? 0) + 1,
         },
-        include: roleInclude,
+        include: roleDetailInclude,
       }),
     );
     await this.activityLog.record({
@@ -100,7 +136,7 @@ export class RolesService {
       }),
       origin,
     });
-    return toSummary(row);
+    return toDetail(row);
   }
 
   /** "Modificar rol" (criterion 6). The log keeps the values before and after. */
@@ -119,7 +155,7 @@ export class RolesService {
           nameKey: roleNameKey(input.name),
           description: input.description,
         },
-        include: roleInclude,
+        include: roleDetailInclude,
       }),
     );
     if (before.name !== row.name || before.description !== row.description) {
@@ -136,7 +172,61 @@ export class RolesService {
         origin,
       });
     }
-    return toSummary(row);
+    return toDetail(row);
+  }
+
+  /**
+   * "Guardar cambios" in the Permisos tab (HU-11). Replaces the whole set:
+   * the join rows of unchecked permissions are removed (the log keeps the
+   * set before and after). Dirección always keeps roles.manage. Sessions
+   * read permissions from the database, so the change applies on the next
+   * request of everyone with the role (criterion 4).
+   */
+  async setPermissions(
+    id: string,
+    codes: PermissionCode[],
+    actor: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<RoleDetail> {
+    const { before, row } = await this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM role WHERE id = ${id}::uuid AND active FOR UPDATE`;
+      if (!locked) throw notFound();
+      const current = await tx.role.findUniqueOrThrow({
+        where: { id },
+        include: { permissions: true },
+      });
+      const wanted = new Set([...codes, ...lockedOf(current)]);
+      await tx.rolePermission.deleteMany({
+        where: { roleId: id, permission: { notIn: [...wanted] } },
+      });
+      await tx.rolePermission.createMany({
+        data: [...wanted].map((permission) => ({ roleId: id, permission })),
+        skipDuplicates: true,
+      });
+      const row = await tx.role.findUniqueOrThrow({
+        where: { id },
+        include: roleDetailInclude,
+      });
+      return { before: current, row };
+    });
+    const detail = toDetail(row);
+    const previous = before.permissions.map((p) => PERMISSIONS[p.permission]);
+    if (previous.sort().join() !== detail.permissions.join()) {
+      await this.activityLog.record({
+        actorId: actor.personId,
+        action: 'role_permissions_updated',
+        entity: 'Role',
+        entityId: id,
+        outcome: 'success',
+        details: JSON.stringify({
+          before: { permissions: previous },
+          after: { permissions: detail.permissions },
+        }),
+        origin,
+      });
+    }
+    return detail;
   }
 
   /**
@@ -179,10 +269,10 @@ export class RolesService {
     });
   }
 
-  private async findActive(id: string): Promise<RoleRow> {
+  private async findActive(id: string): Promise<RoleDetailRow> {
     const row = await this.prisma.role.findFirst({
       where: { id, active: true },
-      include: roleInclude,
+      include: roleDetailInclude,
     });
     if (!row) throw notFound();
     return row;

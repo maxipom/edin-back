@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { permissionCodeOf } from '../auth/permissions.js';
+import type { PermissionCode } from '../generated/prisma/client.js';
 
 /**
  * Body of POST /roles and PATCH /roles/:id (HU-10, criteria 4 and 6).
@@ -20,5 +22,29 @@ export const roleInputSchema = z.object({
 });
 
 export type RoleInput = z.infer<typeof roleInputSchema>;
+
+/**
+ * Body of PUT /roles/:id/permissions (HU-11): the whole set of permissions
+ * the role keeps, as API codes ("team.view"). Unknown codes → INVALID.
+ */
+export const rolePermissionsSchema = z.object({
+  permissions: z
+    .array(z.string(), { error: 'INVALID' })
+    .max(50, 'INVALID')
+    .transform((list, ctx) => {
+      const codes = new Set<PermissionCode>();
+      for (const p of list) {
+        const code = permissionCodeOf(p);
+        if (!code) {
+          ctx.addIssue({ code: 'custom', message: 'INVALID' });
+          return z.NEVER;
+        }
+        codes.add(code);
+      }
+      return [...codes];
+    }),
+});
+
+export type RolePermissionsInput = z.infer<typeof rolePermissionsSchema>;
 
 export { fieldValidationPipe } from '../common/field-validation.pipe.js';
