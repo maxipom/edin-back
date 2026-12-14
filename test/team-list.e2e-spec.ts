@@ -205,7 +205,7 @@ describe('Team · list members (e2e)', () => {
       registeredFirstName: 'María Inés',
       status: 'ACTIVE',
       roles: ['Terapeuta'],
-      patientCount: 0,
+      patientCount: null,
       pending: [],
     });
     expect(members.find((m) => m.email === COORDINATOR)).toMatchObject({

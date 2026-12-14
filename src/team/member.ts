@@ -17,9 +17,6 @@ export interface PendingItem {
   count: number;
 }
 
-/** The role that sees patients: only they show "N pacientes". */
-export const THERAPIST_ROLE = 'Terapeuta';
-
 export interface Member {
   userId: string;
   /** The name they go by: the preferred one if they have it. */
@@ -32,8 +29,9 @@ export interface Member {
   roles: string[];
   areas: string[];
   /**
-   * Patients assigned, only for therapists (null for the rest). Always 0
-   * until "Asignar paciente a terapeuta".
+   * Patients assigned, only for therapists. Always null for now: the count
+   * is unknown until "Asignar paciente a terapeuta", and a made-up 0 would be
+   * false clinical data (the front end shows "—" for therapists).
    */
   patientCount: number | null;
   pending: PendingItem[];
@@ -80,7 +78,7 @@ export function toMember(row: MemberRow, now: Date): Member {
     status,
     roles,
     areas: row.areas.map((ua) => ua.area.name).sort(byName),
-    patientCount: roles.includes(THERAPIST_ROLE) ? 0 : null,
+    patientCount: null,
     pending: [],
     invitation:
       row.status === 'INVITATION_PENDING' && invitation

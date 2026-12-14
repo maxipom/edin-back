@@ -89,8 +89,8 @@ describe('toMember', () => {
     expect(member.areas).toEqual(['Orientación familiar', 'Psicopedagogía']);
   });
 
-  it('counts patients only for therapists (0 until patients are assigned)', () => {
-    expect(toMember(row({}), NOW).patientCount).toBe(0);
+  it('leaves the patient count unknown until patients are assigned', () => {
+    expect(toMember(row({}), NOW).patientCount).toBeNull();
     const secretary = row({ roles: [{ name: 'Secretaría', priority: 4 }] });
     expect(toMember(secretary, NOW).patientCount).toBeNull();
   });
