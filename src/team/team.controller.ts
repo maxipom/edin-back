@@ -75,6 +75,48 @@ export class TeamController {
     return this.team.update(userId, body, session.user, originOf(req));
   }
 
+  /**
+   * POST /team/members/:userId/disable → the member, now disabled (HU-08).
+   * 409 → { code: "SELF" | "NOT_ACTIVE" } or { fields: { roleIds: "LAST_DIRECTION" } }
+   */
+  @Post('members/:userId/disable')
+  @HttpCode(200)
+  @RequirePermission('team.manage')
+  disable(
+    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<MemberDetail> {
+    return this.team.disable(userId, session.user, originOf(req));
+  }
+
+  /** POST /team/members/:userId/enable → the member, active again (HU-08). */
+  @Post('members/:userId/enable')
+  @HttpCode(200)
+  @RequirePermission('team.manage')
+  enable(
+    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<MemberDetail> {
+    return this.team.enable(userId, session.user, originOf(req));
+  }
+
+  /**
+   * POST /team/members/:userId/invitation/cancel → 204 (HU-08, criterion 8).
+   * 409 → { code: "NOT_PENDING" } (they already joined).
+   */
+  @Post('members/:userId/invitation/cancel')
+  @HttpCode(204)
+  @RequirePermission('team.manage')
+  cancelInvitation(
+    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<void> {
+    return this.team.cancelInvitation(userId, session.user, originOf(req));
+  }
+
   /** GET /team/options → roles and areas for the invitation form. */
   @Get('options')
   @RequirePermission('team.manage')

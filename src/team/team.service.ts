@@ -118,7 +118,11 @@ export class TeamService {
       where: { email: input.email },
       select: { id: true, status: true },
     });
-    if (existing) throw emailTaken(existing);
+    // A cancelled invitation freed its email (HU-08, criterion 9): inviting
+    // it again reuses that row, so nothing is ever deleted.
+    if (existing && existing.status !== 'INVITATION_CANCELLED') {
+      throw emailTaken(existing);
+    }
 
     const [roles, areas] = await Promise.all([
       this.prisma.role.findMany({
@@ -139,25 +143,33 @@ export class TeamService {
     const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
     let userId: string;
     try {
-      ({ id: userId } = await this.prisma.user.create({
-        data: {
-          email: input.email,
-          status: 'INVITATION_PENDING',
-          person: {
-            create: { firstName: input.firstName, lastName: input.lastName },
-          },
-          roles: { create: roles.map((r) => ({ roleId: r.id })) },
-          areas: { create: areas.map((a) => ({ areaId: a.id })) },
-          invitations: {
-            create: {
-              tokenHash: hashToken(token),
-              invitedById: inviter.personId,
-              expiresAt,
+      if (existing) {
+        userId = await this.reinvite(existing.id, input, roles, areas, {
+          tokenHash: hashToken(token),
+          invitedById: inviter.personId,
+          expiresAt,
+        });
+      } else {
+        ({ id: userId } = await this.prisma.user.create({
+          data: {
+            email: input.email,
+            status: 'INVITATION_PENDING',
+            person: {
+              create: { firstName: input.firstName, lastName: input.lastName },
+            },
+            roles: { create: roles.map((r) => ({ roleId: r.id })) },
+            areas: { create: areas.map((a) => ({ areaId: a.id })) },
+            invitations: {
+              create: {
+                tokenHash: hashToken(token),
+                invitedById: inviter.personId,
+                expiresAt,
+              },
             },
           },
-        },
-        select: { id: true },
-      }));
+          select: { id: true },
+        }));
+      }
     } catch (err) {
       // Two simultaneous invitations with the same email: the unique index
       // stops the second one.
@@ -191,6 +203,163 @@ export class TeamService {
       origin,
       'invitation_sent',
     );
+  }
+
+  /**
+   * Turns a cancelled invitation back into a pending one with the new
+   * data. Locks the row: if two invitations race, the second finds it
+   * pending and answers EMAIL_TAKEN.
+   */
+  private async reinvite(
+    userId: string,
+    input: InviteMemberInput,
+    roles: { id: string }[],
+    areas: { id: string }[],
+    invitation: { tokenHash: string; invitedById: string; expiresAt: Date },
+  ): Promise<string> {
+    return this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<{ status: string }[]>`
+        SELECT status FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
+      if (locked?.status !== 'INVITATION_CANCELLED') {
+        throw emailTaken({ id: userId, status: locked?.status ?? 'UNKNOWN' });
+      }
+      const user = await tx.user.update({
+        where: { id: userId },
+        data: {
+          status: 'INVITATION_PENDING',
+          person: {
+            update: { firstName: input.firstName, lastName: input.lastName },
+          },
+        },
+      });
+      await tx.userRole.deleteMany({ where: { userId } });
+      await tx.userRole.createMany({
+        data: roles.map((r) => ({ userId, roleId: r.id })),
+      });
+      await tx.userArea.deleteMany({ where: { userId } });
+      await tx.userArea.createMany({
+        data: areas.map((a) => ({ userId, areaId: a.id })),
+      });
+      await tx.invitation.create({ data: { userId, ...invitation } });
+      return user.id;
+    });
+  }
+
+  /**
+   * "Deshabilitar integrante" (HU-08, criteria 1 to 5): never oneself, never
+   * the last active person with Dirección. Ends their open sessions in the
+   * same transaction; login, Google and password reset already reject
+   * anyone not ACTIVE. Nothing is deleted.
+   */
+  async disable(
+    userId: string,
+    actor: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<MemberDetail> {
+    if (userId === actor.id) {
+      throw new ConflictException({ statusCode: 409, code: 'SELF' });
+    }
+    await this.prisma.$transaction(async (tx) => {
+      const row = await this.lockMember(tx, userId);
+      if (row.status !== 'ACTIVE') {
+        throw new ConflictException({ statusCode: 409, code: 'NOT_ACTIVE' });
+      }
+      await keepOneDirection(tx, row, []);
+      const now = new Date();
+      await tx.user.update({
+        where: { id: userId },
+        data: { status: 'DISABLED', disabledAt: now },
+      });
+      await tx.session.updateMany({
+        where: { userId, endedAt: null },
+        data: { endedAt: now, endReason: 'USER_DISABLED' },
+      });
+    });
+    await this.recordSafely({
+      actorId: actor.personId,
+      action: 'member_disabled',
+      entity: 'User',
+      entityId: userId,
+      outcome: 'success',
+      origin,
+    });
+    return this.member(userId, actor);
+  }
+
+  /** "Habilitar" (HU-08, criterion 7): same roles and areas as before. */
+  async enable(
+    userId: string,
+    actor: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<MemberDetail> {
+    await this.prisma.$transaction(async (tx) => {
+      const row = await this.lockMember(tx, userId);
+      if (row.status !== 'DISABLED') {
+        throw new ConflictException({ statusCode: 409, code: 'NOT_DISABLED' });
+      }
+      await tx.user.update({
+        where: { id: userId },
+        data: { status: 'ACTIVE', disabledAt: null },
+      });
+    });
+    await this.recordSafely({
+      actorId: actor.personId,
+      action: 'member_enabled',
+      entity: 'User',
+      entityId: userId,
+      outcome: 'success',
+      origin,
+    });
+    return this.member(userId, actor);
+  }
+
+  /**
+   * "Cancelar invitación" (HU-08, criteria 8 and 9): the link stops
+   * working, the person leaves Equipo and the email is free again.
+   */
+  async cancelInvitation(
+    userId: string,
+    actor: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const row = await this.lockMember(tx, userId);
+      if (row.status !== 'INVITATION_PENDING') {
+        throw new ConflictException({ statusCode: 409, code: 'NOT_PENDING' });
+      }
+      await tx.user.update({
+        where: { id: userId },
+        data: { status: 'INVITATION_CANCELLED' },
+      });
+      await tx.invitation.updateMany({
+        where: { userId, usedAt: null, supersededAt: null },
+        data: { supersededAt: new Date() },
+      });
+    });
+    await this.recordSafely({
+      actorId: actor.personId,
+      action: 'invitation_cancelled',
+      entity: 'User',
+      entityId: userId,
+      outcome: 'success',
+      origin,
+    });
+  }
+
+  /** Locks a team member's row for the transaction. 404 if there's none. */
+  private async lockMember(
+    tx: Prisma.TransactionClient,
+    userId: string,
+  ): Promise<MemberRow> {
+    const [locked] = await tx.$queryRaw<{ status: string }[]>`
+      SELECT status FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
+    if (!locked || locked.status === 'INVITATION_CANCELLED') {
+      throw new NotFoundException({ statusCode: 404, code: 'NOT_FOUND' });
+    }
+    return tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      include: memberInclude,
+    });
   }
 
   /**

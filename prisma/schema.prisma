@@ -214,6 +214,8 @@ enum SessionEndReason {
   IDLE_TIMEOUT
   /// Closed because the password was changed from another device (HU-04).
   PASSWORD_CHANGED
+  /// Closed because Dirección disabled the member (HU-08, criterion 4).
+  USER_DISABLED
 }
 
 /// An open session. The cookie carries a random token; only its SHA-256
