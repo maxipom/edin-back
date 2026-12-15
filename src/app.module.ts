@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { validateEnv } from './config/env.js';
+import { AreasModule } from './areas/areas.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { HealthModule } from './health/health.module.js';
 import { MailModule } from './mail/mail.module.js';
@@ -21,6 +22,7 @@ import { ThrottlingModule } from './throttling/throttling.module.js';
     // After AuthModule: see ThrottlingModule.
     ThrottlingModule,
     TeamModule,
+    AreasModule,
     TermsModule,
     OnboardingModule,
     PasswordResetModule,
