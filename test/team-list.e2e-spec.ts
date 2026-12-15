@@ -181,19 +181,24 @@ describe('Team · list members (e2e)', () => {
     );
   });
 
-  it('members (no one has pending items yet) are ordered by last name', async () => {
+  it('whoever has pending items first, then the rest; each group by last name', async () => {
     const { body } = await get('/team/members', DIRECTOR).expect(200);
     const members = (body as Member[]).filter((m) => !isInvitation(m));
+    const group = (m: Member) => (m.pending.length > 0 ? 0 : 1);
     for (let i = 1; i < members.length; i++) {
       const previous = members[i - 1]!;
       const current = members[i]!;
-      expect(
-        collator.compare(previous.lastName, current.lastName),
-      ).toBeLessThanOrEqual(0);
+      expect(group(previous)).toBeLessThanOrEqual(group(current));
+      if (group(previous) === group(current)) {
+        expect(
+          collator.compare(previous.lastName, current.lastName),
+        ).toBeLessThanOrEqual(0);
+      }
     }
     const lastNames = members.map((m) => m.lastName);
-    expect(lastNames.indexOf('E2e Lista Anterior')).toBeLessThan(
-      lastNames.indexOf('E2e Lista Coordinador'),
+    // Disabled: no pending items, so after the active ones that have some.
+    expect(lastNames.indexOf('E2e Lista Coordinador')).toBeLessThan(
+      lastNames.indexOf('E2e Lista Anterior'),
     );
   });
 
@@ -206,7 +211,8 @@ describe('Team · list members (e2e)', () => {
       status: 'ACTIVE',
       roles: ['Terapeuta'],
       patientCount: null,
-      pending: [],
+      // Documents can't be loaded yet: all 5 of Terapeuta are missing.
+      pending: [{ kind: 'FILE_MISSING', count: 5 }],
     });
     expect(members.find((m) => m.email === COORDINATOR)).toMatchObject({
       roles: ['Coordinación'],
@@ -221,7 +227,7 @@ describe('Team · list members (e2e)', () => {
     await prisma.area.upsert({
       where: { name: 'Psicología' },
       update: { active: true },
-      create: { name: 'Psicología' },
+      create: { name: 'Psicología', nameKey: 'psicologia' },
     });
     const { body } = await get('/areas', COORDINATOR).expect(200);
     expect(body).toEqual(

@@ -1,6 +1,7 @@
 import type {
   Person,
   Role,
+  RolePermission,
   User,
   UserRole,
 } from '../generated/prisma/client.js';
@@ -36,13 +37,13 @@ export interface SessionResponse {
 /** What to load with a user to build a SessionUser. */
 export const SESSION_USER_INCLUDE = {
   person: true,
-  roles: { include: { role: true } },
+  roles: { include: { role: { include: { permissions: true } } } },
   termsAcceptances: { select: { termsVersionId: true } },
 } as const;
 
 type FullUser = User & {
   person: Person;
-  roles: (UserRole & { role: Role })[];
+  roles: (UserRole & { role: Role & { permissions: RolePermission[] } })[];
   termsAcceptances: { termsVersionId: string }[];
 };
 
@@ -51,9 +52,13 @@ export function toSessionUser(
   user: FullUser,
   currentTermsId: string | null,
 ): SessionUser {
+  // An inactive role grants nothing, even if a row still points to it:
+  // the rule fails closed.
   const roles = user.roles
     .map((ur) => ur.role)
+    .filter((r) => r.active)
     .sort((a, b) => a.priority - b.priority);
+  const permissions = permissionsOf(roles);
   return {
     id: user.id,
     personId: user.personId,
@@ -61,10 +66,27 @@ export function toSessionUser(
     firstName: user.person.preferredName ?? user.person.firstName,
     lastName: user.person.lastName,
     roles: roles.map((r) => r.name),
-    permissions: permissionsOf(roles.map((r) => r.name)),
-    homePath: roles[0]?.homePath ?? '/',
+    permissions,
+    homePath:
+      roles.find((r) => r.homePath !== null)?.homePath ??
+      homeFromPermissions(permissions),
     pendingTerms:
       currentTermsId !== null &&
       !user.termsAcceptances.some((a) => a.termsVersionId === currentTermsId),
   };
+}
+
+/**
+ * Home for roles without one of their own (created from "Roles y
+ * permisos"): the first screen their permissions open. "/" if none.
+ */
+const HOME_BY_PERMISSION: [Permission, string][] = [
+  ['dashboard.view', '/dashboard'],
+  ['team.view', '/team'],
+  ['records.treat', '/my-patients'],
+  ['roles.manage', '/roles'],
+];
+
+function homeFromPermissions(permissions: readonly Permission[]): string {
+  return HOME_BY_PERMISSION.find(([p]) => permissions.includes(p))?.[1] ?? '/';
 }

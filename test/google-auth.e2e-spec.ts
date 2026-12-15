@@ -173,10 +173,8 @@ describe('Google login (e2e)', () => {
       status: UserStatus,
       locked = false,
     ) {
-      const role = await prisma.role.upsert({
+      const role = await prisma.role.findUniqueOrThrow({
         where: { name: 'Dirección' },
-        update: {},
-        create: { name: 'Dirección', priority: 1, homePath: '/dashboard' },
       });
       const data = {
         status,

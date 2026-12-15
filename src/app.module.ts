@@ -7,7 +7,9 @@ import { HealthModule } from './health/health.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { OnboardingModule } from './onboarding/onboarding.module.js';
+import { RolesModule } from './roles/roles.module.js';
 import { PasswordResetModule } from './password-reset/password-reset.module.js';
+import { ProfileModule } from './profile/profile.module.js';
 import { TeamModule } from './team/team.module.js';
 import { TermsModule } from './terms/terms.module.js';
 import { ThrottlingModule } from './throttling/throttling.module.js';
@@ -22,10 +24,12 @@ import { ThrottlingModule } from './throttling/throttling.module.js';
     // After AuthModule: see ThrottlingModule.
     ThrottlingModule,
     TeamModule,
+    RolesModule,
     AreasModule,
     TermsModule,
     OnboardingModule,
     PasswordResetModule,
+    ProfileModule,
   ],
 })
 export class AppModule {}

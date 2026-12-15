@@ -25,16 +25,6 @@ const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env['DATABASE_URL'] }),
 });
 
-// Roles with their home page (HU-01, criterion 11). Priority: lower = broader
-// scope. Role names are data shown to users, so they stay in Spanish.
-// Secretaría will be added once its home page is defined. Coordinación starts
-// on Equipo, the only screen it has for now (HU-05).
-const ROLES = [
-  { name: 'Dirección', priority: 1, homePath: '/dashboard' },
-  { name: 'Coordinación', priority: 2, homePath: '/team' },
-  { name: 'Terapeuta', priority: 3, homePath: '/my-patients' },
-] as const;
-
 // Initial clinical areas (HU-02). Data, so in Spanish.
 const AREAS = [
   'Psicología',
@@ -91,23 +81,17 @@ const USERS: {
 ];
 
 async function main() {
-  const roleIds = new Map<string, string>();
-  for (const role of ROLES) {
-    const { id } = await prisma.role.upsert({
-      where: { name: role.name },
-      update: { priority: role.priority, homePath: role.homePath },
-      create: role,
-    });
-    roleIds.set(role.name, id);
-  }
+  // The base roles come with the HU-10 migration: only their ids are read here.
+  const roleIds = new Map(
+    (await prisma.role.findMany({ select: { id: true, name: true } })).map(
+      (r) => [r.name, r.id],
+    ),
+  );
 
   const areaIds = new Map<string, string>();
   for (const name of AREAS) {
-    const { id } = await prisma.area.upsert({
-      where: { name },
-      update: {},
-      create: { name },
-    });
+    // The HU-13 migration creates the initial areas.
+    const { id } = await prisma.area.findUniqueOrThrow({ where: { name } });
     areaIds.set(name, id);
   }
 

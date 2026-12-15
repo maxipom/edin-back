@@ -2,6 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as argon2 from 'argon2';
 import request from 'supertest';
+import { PERMISSIONS } from '../src/auth/permissions.js';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
@@ -95,20 +96,16 @@ describe('Team · invite member (e2e)', () => {
     await app.init();
     prisma = app.get(PrismaService);
 
-    ({ id: directorRoleId } = await prisma.role.upsert({
+    ({ id: directorRoleId } = await prisma.role.findUniqueOrThrow({
       where: { name: 'Dirección' },
-      update: {},
-      create: { name: 'Dirección', priority: 1, homePath: '/dashboard' },
     }));
-    ({ id: therapistRoleId } = await prisma.role.upsert({
+    ({ id: therapistRoleId } = await prisma.role.findUniqueOrThrow({
       where: { name: 'Terapeuta' },
-      update: {},
-      create: { name: 'Terapeuta', priority: 3, homePath: '/my-patients' },
     }));
     ({ id: areaId } = await prisma.area.upsert({
       where: { name: 'Psicología' },
       update: { active: true },
-      create: { name: 'Psicología' },
+      create: { name: 'Psicología', nameKey: 'psicologia' },
     }));
     await prepareUser(DIRECTOR, directorRoleId);
     await prepareUser(THERAPIST, therapistRoleId);
@@ -283,12 +280,57 @@ describe('Team · invite member (e2e)', () => {
     );
   });
 
+  it('roles field: active roles with description; deactivated ones are rejected (HU-09)', async () => {
+    const stamp = Date.now();
+    const retired = await prisma.role.create({
+      data: {
+        name: `E2e Retirado ${stamp}`,
+        nameKey: `e2e retirado ${stamp}`,
+        priority: 1000,
+        active: false,
+      },
+    });
+    const res = await request(app.getHttpServer())
+      .get('/team/options')
+      .set('Cookie', directorCookie)
+      .expect(200);
+    const roles = res.body.roles as { id: string; description: unknown }[];
+    expect(roles.some((r) => r.id === retired.id)).toBe(false);
+    expect(roles.find((r) => r.id === therapistRoleId)?.description).toBe(
+      'Atiende pacientes y escribe sus historias clínicas.',
+    );
+
+    const rejected = await invite({
+      ...valid(),
+      roleIds: [therapistRoleId, retired.id],
+    }).expect(422);
+    expect(rejected.body.fields).toEqual({ roleIds: 'INVALID' });
+  });
+
+  it('several roles at once, and the assignment goes to the log (HU-09)', async () => {
+    const created = await invite({
+      ...valid(),
+      roleIds: [therapistRoleId, directorRoleId],
+    }).expect(201);
+    expect(created.body.roles).toEqual(['Dirección', 'Terapeuta']);
+    const log = await prisma.activityLog.findFirstOrThrow({
+      where: { action: 'member_roles_updated', entityId: created.body.userId },
+    });
+    expect(JSON.parse(log.details!)).toEqual({
+      before: { roles: [] },
+      after: { roles: expect.arrayContaining(['Dirección', 'Terapeuta']) },
+    });
+  });
+
   it('the session tells the front end the user permissions', async () => {
     const res = await request(app.getHttpServer())
       .get('/auth/me')
       .set('Cookie', directorCookie)
       .expect(200);
-    expect(res.body.user.permissions).toEqual(['team.invite', 'team.view']);
+    // Dirección starts with every permission (HU-11 migration).
+    expect(res.body.user.permissions).toEqual(
+      Object.values(PERMISSIONS).sort(),
+    );
   });
   it('if the email fails: 503 MAIL_FAILED, the member stays and can be resent', async () => {
     const send = vi

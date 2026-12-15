@@ -7,27 +7,68 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
+import type { PermissionCode, RoleKey } from '../generated/prisma/client.js';
 import type { ValidSession } from './sessions.service.js';
 
-/** What a user can do. New features add their permissions here. */
-export type Permission = 'team.view' | 'team.invite';
+/**
+ * Permission catalog (HU-11), as the API names them. The database stores the
+ * same codes (PermissionCode in schema.prisma, mapped to these strings).
+ * Which role has which one is data, edited from "Roles y permisos".
+ */
+export const PERMISSIONS = {
+  TEAM_VIEW: 'team.view',
+  TEAM_MANAGE: 'team.manage',
+  ROLES_MANAGE: 'roles.manage',
+  RECORDS_TREAT: 'records.treat',
+  RECORDS_VIEW_ALL: 'records.view_all',
+  ADMISSIONS_REGISTER: 'admissions.register',
+  PATIENTS_ASSIGN: 'patients.assign',
+  PATIENTS_REGISTRY: 'patients.registry',
+  RECORDS_COPY_REQUEST: 'records.copy_request',
+  RECORDS_COPY_ISSUE: 'records.copy_issue',
+  DOCUMENTS_OWN: 'documents.own',
+  DOCUMENTS_FILES: 'documents.files',
+  DOCUMENTS_INSTITUTIONAL: 'documents.institutional',
+  SUPERVISIONS_REGISTER: 'supervisions.register',
+  DASHBOARD_VIEW: 'dashboard.view',
+} as const satisfies Record<PermissionCode, string>;
+
+/** What a user can do, e.g. "team.view". */
+export type Permission = (typeof PERMISSIONS)[PermissionCode];
+
+export const PERMISSION_CODES = Object.keys(PERMISSIONS) as PermissionCode[];
+
+const CODE_OF = new Map(
+  PERMISSION_CODES.map((code) => [PERMISSIONS[code] as string, code]),
+);
+
+/** "team.view" → TEAM_VIEW, or undefined for an unknown string. */
+export function permissionCodeOf(
+  permission: string,
+): PermissionCode | undefined {
+  return CODE_OF.get(permission);
+}
+
+/** The roles a session needs to compute permissions. */
+export interface RoleWithPermissions {
+  key: RoleKey | null;
+  permissions: { permission: PermissionCode }[];
+}
 
 /**
- * TEMPORARY role → permissions map, until "Manage roles" and "Assign
- * permissions to roles" (HU-10 and HU-11) move it to the database. Role
- * names are data, so they stay in Spanish.
+ * Permissions of all the user's roles, added together and sorted (HU-01,
+ * criterion 10; HU-09, criterion 4). Dirección always manages roles and
+ * permissions (HU-11, criterion 5), whatever its rows say.
  */
-const ROLE_PERMISSIONS: Record<string, readonly Permission[]> = {
-  Dirección: ['team.view', 'team.invite'],
-  // Sees the team but doesn't invite (HU-05, criterion 16).
-  Coordinación: ['team.view'],
-};
-
-/** Permissions of all the user's roles, added together (HU-01, criterion 10). */
-export function permissionsOf(roles: readonly string[]): Permission[] {
+export function permissionsOf(
+  roles: readonly RoleWithPermissions[],
+): Permission[] {
   const all = new Set<Permission>();
   for (const role of roles) {
-    for (const permission of ROLE_PERMISSIONS[role] ?? []) all.add(permission);
+    for (const { permission } of role.permissions) {
+      all.add(PERMISSIONS[permission]);
+    }
+    if (role.key === 'DIRECTION') all.add(PERMISSIONS.ROLES_MANAGE);
   }
   return [...all].sort();
 }

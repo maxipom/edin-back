@@ -15,14 +15,16 @@ datasource db {
 
 // ── People and access ───────────────────────────────────────────────────
 
-/// A person. For now only what login needs; the rest (national ID, address,
-/// pronouns…) comes with team management.
+/// A person. For now only what login and the team need; the rest (national
+/// ID, address…) comes with the professional file.
 model Person {
   id            String   @id @default(uuid()) @db.Uuid
   firstName     String   @map("first_name")
   lastName      String   @map("last_name")
   /// Name they prefer to be called by; falls back to `firstName`.
   preferredName String?  @map("preferred_name")
+  /// "Ella", "Él", "Elle"… Shown in "Mi perfil" (HU-51).
+  pronouns      String?
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
@@ -39,6 +41,9 @@ enum UserStatus {
   ACTIVE
   /// Soft delete: cannot log in, but their data and signatures stay (ADR-005).
   DISABLED
+  /// The invitation was cancelled before the first login (HU-08): out of
+  /// Equipo, link dead. Inviting the email again reuses this row.
+  INVITATION_CANCELLED
 }
 
 /// Account a team member uses to log in.
@@ -55,6 +60,9 @@ model User {
   /// When set, password login (and signing) are paused until the user
   /// creates a new password via "Forgot my password" (HU-01, criterion 5).
   passwordLockedAt DateTime?  @map("password_locked_at")
+  /// "Acceso deshabilitado desde el [fecha]" (HU-06, HU-08). Null unless
+  /// the status is DISABLED.
+  disabledAt       DateTime?  @map("disabled_at")
   createdAt        DateTime   @default(now()) @map("created_at")
   updatedAt        DateTime   @updatedAt @map("updated_at")
 
@@ -72,19 +80,124 @@ model User {
   @@map("app_user")
 }
 
-/// Role in the center (Dirección, Coordinación, Terapeuta, Secretaría…).
-/// Role permissions come with the "Manage roles" story.
-model Role {
-  id       String @id @default(uuid()) @db.Uuid
-  name     String @unique
-  /// Used to pick the home page for users with several roles: lower = broader scope.
-  priority Int
-  /// Front-end home route for this role, e.g. "/dashboard".
-  homePath String @map("home_path")
+/// Fixed roles the code relies on, whatever their name says (HU-10): the
+/// name can be edited, so rules never look roles up by name.
+enum RoleKey {
+  /// Dirección: can't be deactivated and always manages roles (HU-10, HU-11).
+  DIRECTION
+  /// Terapeuta: the role that sees patients.
+  THERAPIST
+}
 
-  users UserRole[]
+/// Role in the center (Dirección, Coordinación, Terapeuta, Admisión,
+/// Secretaría…). The base roles come with the HU-10 migration; Dirección
+/// creates the rest from "Roles y permisos".
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  /// The name without accents, lowercase and trimmed: two roles can't differ
+  /// only in that (HU-10, criterion 4).
+  nameKey     String   @unique @map("name_key")
+  description String?
+  /// Only for the base roles the code relies on.
+  key         RoleKey? @unique
+  /// Soft delete (ADR-005): an inactive role isn't offered or listed.
+  active      Boolean  @default(true)
+  /// Used to pick the home page for users with several roles: lower = broader scope.
+  priority    Int
+  /// Front-end home route for this role, e.g. "/dashboard". Null: picked
+  /// from the role's permissions.
+  homePath    String?  @map("home_path")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  users         UserRole[]
+  permissions   RolePermission[]
+  documentTypes RoleDocumentType[]
 
   @@map("role")
+}
+
+/// What a role allows (HU-11). The catalog is defined by the system, not
+/// from the screen: a new permission comes with the code that checks it.
+/// The database stores the code the API uses ("team.view").
+enum PermissionCode {
+  TEAM_VIEW               @map("team.view")
+  TEAM_MANAGE             @map("team.manage")
+  ROLES_MANAGE            @map("roles.manage")
+  RECORDS_TREAT           @map("records.treat")
+  RECORDS_VIEW_ALL        @map("records.view_all")
+  ADMISSIONS_REGISTER     @map("admissions.register")
+  PATIENTS_ASSIGN         @map("patients.assign")
+  PATIENTS_REGISTRY       @map("patients.registry")
+  RECORDS_COPY_REQUEST    @map("records.copy_request")
+  RECORDS_COPY_ISSUE      @map("records.copy_issue")
+  DOCUMENTS_OWN           @map("documents.own")
+  DOCUMENTS_FILES         @map("documents.files")
+  DOCUMENTS_INSTITUTIONAL @map("documents.institutional")
+  SUPERVISIONS_REGISTER   @map("supervisions.register")
+  DASHBOARD_VIEW          @map("dashboard.view")
+}
+
+/// A permission a role has (RolXPermiso in the domain model). Unchecking
+/// removes the row; the activity log keeps the list before and after.
+model RolePermission {
+  roleId     String         @map("role_id") @db.Uuid
+  permission PermissionCode
+
+  role Role @relation(fields: [roleId], references: [id])
+
+  @@id([roleId, permission])
+  @@map("role_permission")
+}
+
+/// Who signs a document of a type ("Lo firman el integrante y Dirección").
+enum DocumentSigner {
+  MEMBER
+  DIRECTION
+}
+
+/// Professional documents go in each member's file (legajo); institutional
+/// ones belong to the center ("Documentación institucional").
+enum DocumentScope {
+  PROFESSIONAL
+  INSTITUTIONAL
+}
+
+/// TipoDocumento in the domain model (HU-12). Types are data: the base ones
+/// come with the HU-12 migration. Never deleted (ADR-005): `active`.
+model DocumentType {
+  id        String           @id @default(uuid()) @db.Uuid
+  name      String           @unique
+  scope     DocumentScope    @default(PROFESSIONAL)
+  /// Empty: "No lleva firma".
+  signers   DocumentSigner[]
+  /// Has an expiry date ("Vence").
+  expires   Boolean
+  /// Order on screen.
+  position  Int
+  active    Boolean          @default(true)
+  createdAt DateTime         @default(now()) @map("created_at")
+  updatedAt DateTime         @updatedAt @map("updated_at")
+
+  requiredFor RoleDocumentType[]
+
+  @@map("document_type")
+}
+
+/// "Documentos requeridos" of a role (HU-12): everyone with the role must
+/// have one of each in their file. Unchecking removes the row; the
+/// activity log keeps the set before and after.
+model RoleDocumentType {
+  roleId         String @map("role_id") @db.Uuid
+  documentTypeId String @map("document_type_id") @db.Uuid
+
+  role         Role         @relation(fields: [roleId], references: [id])
+  documentType DocumentType @relation(fields: [documentTypeId], references: [id])
+
+  @@id([roleId, documentTypeId])
+  @@index([documentTypeId])
+  @@map("role_document_type")
 }
 
 model UserRole {
@@ -103,6 +216,8 @@ enum SessionEndReason {
   IDLE_TIMEOUT
   /// Closed because the password was changed from another device (HU-04).
   PASSWORD_CHANGED
+  /// Closed because Dirección disabled the member (HU-08, criterion 4).
+  USER_DISABLED
 }
 
 /// An open session. The cookie carries a random token; only its SHA-256
@@ -130,10 +245,15 @@ model Session {
 /// patients; a clinical record belongs to one of its therapist's areas.
 /// Initial list from the seed; editable later with "Manage areas" (HU-13).
 model Area {
-  id     String  @id @default(uuid()) @db.Uuid
-  name   String  @unique
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @unique
+  /// The name without accents, lowercase: keeps names unique regardless of
+  /// case and accents (HU-13, criterion 5). Same rule as nameKey().
+  nameKey   String   @unique @map("name_key")
   /// Soft delete (ADR-005): an inactive area isn't offered for new members.
-  active Boolean @default(true)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   users UserArea[]
 

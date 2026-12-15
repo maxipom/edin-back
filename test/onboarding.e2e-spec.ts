@@ -71,15 +71,11 @@ describe('First login (e2e)', () => {
     await app.init();
     prisma = app.get(PrismaService);
 
-    const director = await prisma.role.upsert({
+    const director = await prisma.role.findUniqueOrThrow({
       where: { name: 'Dirección' },
-      update: {},
-      create: { name: 'Dirección', priority: 1, homePath: '/dashboard' },
     });
-    ({ id: therapistRoleId } = await prisma.role.upsert({
+    ({ id: therapistRoleId } = await prisma.role.findUniqueOrThrow({
       where: { name: 'Terapeuta' },
-      update: {},
-      create: { name: 'Terapeuta', priority: 3, homePath: '/my-patients' },
     }));
     const user = await prisma.user.upsert({
       where: { email: DIRECTOR },

@@ -1,4 +1,8 @@
-import type { Prisma } from '../generated/prisma/client.js';
+import type {
+  DocumentSigner,
+  DocumentType,
+  Prisma,
+} from '../generated/prisma/client.js';
 
 /** Status shown on the member's card. "Expired" is computed, not stored. */
 export type MemberStatus =
@@ -7,9 +11,9 @@ export type MemberStatus =
 /**
  * Something a member has pending (HU-05, criterion 3). The front end writes
  * the text ("2 evoluciones atrasadas · Legajo: 1 por vencer").
- * Nothing fills them yet: late progress notes come with "Registrar
- * evolución" and the professional file with "Consultar legajos" and "Asignar
- * documentos requeridos a un rol".
+ * Only FILE_MISSING exists for now: documents can't be loaded until
+ * "Registrar documento", so every required document is missing. Late
+ * progress notes come with "Registrar evolución".
  */
 export interface PendingItem {
   kind:
@@ -41,7 +45,16 @@ export interface Member {
 
 export const memberInclude = {
   person: true,
-  roles: { include: { role: true } },
+  roles: {
+    include: {
+      role: {
+        include: {
+          permissions: true,
+          documentTypes: { include: { documentType: true } },
+        },
+      },
+    },
+  },
   areas: { include: { area: true } },
   // The current link: not used and not replaced by a resend.
   invitations: {
@@ -55,8 +68,16 @@ export type MemberRow = Prisma.UserGetPayload<{
   include: typeof memberInclude;
 }>;
 
+/** Users that are on the team: everyone but cancelled invitations (HU-08). */
+export const TEAM_MEMBERS = {
+  status: { not: 'INVITATION_CANCELLED' },
+} satisfies Prisma.UserWhereInput;
+
 export function toMember(row: MemberRow, now: Date): Member {
   const invitation = row.invitations[0];
+  if (row.status === 'INVITATION_CANCELLED') {
+    throw new Error('A cancelled invitation is not a team member');
+  }
   let status: MemberStatus = row.status;
   if (
     status === 'INVITATION_PENDING' &&
@@ -79,7 +100,7 @@ export function toMember(row: MemberRow, now: Date): Member {
     roles,
     areas: row.areas.map((ua) => ua.area.name).sort(byName),
     patientCount: null,
-    pending: [],
+    pending: pendingOf(row),
     invitation:
       row.status === 'INVITATION_PENDING' && invitation
         ? {
@@ -118,4 +139,107 @@ export function sortMembers(members: readonly Member[]): Member[] {
       byName(a.firstName, b.firstName) ||
       a.userId.localeCompare(b.userId),
   );
+}
+
+/**
+ * Documents their file must have (HU-09, criterion 5; HU-12): the sum of
+ * what their roles require, each one once, in screen order.
+ */
+export function requiredDocuments(row: MemberRow): DocumentType[] {
+  const byId = new Map<string, DocumentType>();
+  for (const { role } of row.roles) {
+    for (const { documentType } of role.documentTypes) {
+      if (documentType.active && documentType.scope === 'PROFESSIONAL') {
+        byId.set(documentType.id, documentType);
+      }
+    }
+  }
+  return [...byId.values()].sort(
+    (a, b) => a.position - b.position || byName(a.name, b.name),
+  );
+}
+
+/**
+ * Only active members have pending items: an invitation hasn't started and
+ * a disabled member can't act on them.
+ */
+function pendingOf(row: MemberRow): PendingItem[] {
+  if (row.status !== 'ACTIVE') return [];
+  const missing = requiredDocuments(row).length;
+  return missing > 0 ? [{ kind: 'FILE_MISSING', count: missing }] : [];
+}
+
+/** State of a document in the file (HU-06, criterion 7). */
+export type FileItemStatus =
+  'UP_TO_DATE' | 'EXPIRING' | 'EXPIRED' | 'UNSIGNED' | 'MISSING';
+
+export interface FileItem {
+  documentTypeId: string;
+  name: string;
+  status: FileItemStatus;
+  signers: DocumentSigner[];
+  expires: boolean;
+}
+
+/** A row of "Pendientes" on the member page (HU-06, criterion 4). */
+export interface PendingDetail {
+  kind: PendingItem['kind'];
+  /** The document type, for "Ver en el legajo". */
+  documentTypeId: string;
+  name: string;
+}
+
+/** The member page (HU-06). */
+export interface MemberDetail extends Member {
+  /** "Acceso deshabilitado desde el [fecha]". */
+  disabledAt: string | null;
+  /** The page of whoever is looking: no "Deshabilitar" (HU-08, criterion 1). */
+  isSelf: boolean;
+  /** Has the "Pacientes" section: a role that treats patients (HU-06, criterion 5). */
+  treatsPatients: boolean;
+  /**
+   * Empty until "Asignar paciente a terapeuta": the screen shows "No tiene
+   * pacientes asignados."
+   */
+  patients: { inTreatment: never[]; closed: never[] };
+  file: FileItem[];
+  pendingDetails: PendingDetail[];
+}
+
+export function toMemberDetail(
+  row: MemberRow,
+  now: Date,
+  viewerId: string,
+): MemberDetail {
+  const member = toMember(row, now);
+  const file: FileItem[] = requiredDocuments(row).map((d) => ({
+    documentTypeId: d.id,
+    name: d.name,
+    status: 'MISSING',
+    signers: d.signers,
+    expires: d.expires,
+  }));
+  return {
+    ...member,
+    disabledAt:
+      row.status === 'DISABLED'
+        ? (row.disabledAt?.toISOString() ?? null)
+        : null,
+    isSelf: row.id === viewerId,
+    treatsPatients: row.roles.some(({ role }) =>
+      role.permissions.some((p) => p.permission === 'RECORDS_TREAT'),
+    ),
+    patients: { inTreatment: [], closed: [] },
+    file,
+    pendingDetails:
+      row.status === 'ACTIVE'
+        ? file
+            .filter((f) => f.status === 'MISSING')
+            .map((f) => ({
+              kind: 'FILE_MISSING',
+              documentTypeId: f.documentTypeId,
+              name: f.name,
+            }))
+        : [],
+  };
 }
