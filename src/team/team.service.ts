@@ -132,40 +132,35 @@ export class TeamService {
       expiresAt,
     };
     let userId: string;
-    let roles: { name: string }[];
     try {
-      ({ userId, roles } = await this.prisma.$transaction(async (tx) => {
+      userId = await this.prisma.$transaction(async (tx) => {
         const { roles, areas } = await lockActiveOptions(
           tx,
           input.roleIds,
           input.areaIds,
         );
-        if (existing) {
-          const userId = await reinvite(
-            tx,
-            existing.id,
-            input,
-            roles,
-            areas,
-            invitation,
-          );
-          return { userId, roles };
-        }
-        const { id: userId } = await tx.user.create({
-          data: {
-            email: input.email,
-            status: 'INVITATION_PENDING',
-            person: {
-              create: { firstName: input.firstName, lastName: input.lastName },
-            },
-            roles: { create: roles.map((r) => ({ roleId: r.id })) },
-            areas: { create: areas.map((a) => ({ areaId: a.id })) },
-            invitations: { create: invitation },
+        const userId = existing
+          ? await reinvite(tx, existing.id, input, roles, areas, invitation)
+          : await createInvited(tx, input, roles, areas, invitation);
+        // HU-09, criterion 6: role assignments go to the log, also the
+        // first. Same transaction: no assignment without its record.
+        await this.activityLog.record(
+          {
+            actorId: inviter.personId,
+            action: 'member_roles_updated',
+            entity: 'User',
+            entityId: userId,
+            outcome: 'success',
+            details: JSON.stringify({
+              before: { roles: [] },
+              after: { roles: roles.map((r) => r.name) },
+            }),
+            origin,
           },
-          select: { id: true },
-        });
-        return { userId, roles };
-      }));
+          tx,
+        );
+        return userId;
+      });
     } catch (err) {
       // Two simultaneous invitations with the same email: the unique index
       // stops the second one.
@@ -178,19 +173,6 @@ export class TeamService {
       }
       throw err;
     }
-    // HU-09, criterion 6: role assignments go to the log, also the first.
-    await this.recordSafely({
-      actorId: inviter.personId,
-      action: 'member_roles_updated',
-      entity: 'User',
-      entityId: userId,
-      outcome: 'success',
-      details: JSON.stringify({
-        before: { roles: [] },
-        after: { roles: roles.map((r) => r.name) },
-      }),
-      origin,
-    });
 
     return this.sendInvitation(
       userId,
@@ -230,14 +212,17 @@ export class TeamService {
         where: { userId, endedAt: null },
         data: { endedAt: now, endReason: 'USER_DISABLED' },
       });
-    });
-    await this.recordSafely({
-      actorId: actor.personId,
-      action: 'member_disabled',
-      entity: 'User',
-      entityId: userId,
-      outcome: 'success',
-      origin,
+      await this.activityLog.record(
+        {
+          actorId: actor.personId,
+          action: 'member_disabled',
+          entity: 'User',
+          entityId: userId,
+          outcome: 'success',
+          origin,
+        },
+        tx,
+      );
     });
     return this.member(userId, actor);
   }
@@ -257,14 +242,17 @@ export class TeamService {
         where: { id: userId },
         data: { status: 'ACTIVE', disabledAt: null },
       });
-    });
-    await this.recordSafely({
-      actorId: actor.personId,
-      action: 'member_enabled',
-      entity: 'User',
-      entityId: userId,
-      outcome: 'success',
-      origin,
+      await this.activityLog.record(
+        {
+          actorId: actor.personId,
+          action: 'member_enabled',
+          entity: 'User',
+          entityId: userId,
+          outcome: 'success',
+          origin,
+        },
+        tx,
+      );
     });
     return this.member(userId, actor);
   }
@@ -291,14 +279,17 @@ export class TeamService {
         where: { userId, usedAt: null, supersededAt: null },
         data: { supersededAt: new Date() },
       });
-    });
-    await this.recordSafely({
-      actorId: actor.personId,
-      action: 'invitation_cancelled',
-      entity: 'User',
-      entityId: userId,
-      outcome: 'success',
-      origin,
+      await this.activityLog.record(
+        {
+          actorId: actor.personId,
+          action: 'invitation_cancelled',
+          entity: 'User',
+          entityId: userId,
+          outcome: 'success',
+          origin,
+        },
+        tx,
+      );
     });
   }
 
@@ -331,79 +322,80 @@ export class TeamService {
     actor: SessionUser,
     origin: RequestOrigin,
   ): Promise<{ member: MemberDetail; invitationResent: boolean }> {
-    const { before, after, emailChanged } = await this.prisma.$transaction(
-      async (tx) => {
-        const [locked] = await tx.$queryRaw<{ status: string }[]>`
+    const { emailChanged } = await this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<{ status: string }[]>`
           SELECT status FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
-        if (!locked || locked.status === 'INVITATION_CANCELLED') {
-          throw new NotFoundException({ statusCode: 404, code: 'NOT_FOUND' });
-        }
-        const before = await tx.user.findUniqueOrThrow({
-          where: { id: userId },
-          include: memberInclude,
-        });
-        const emailChanged = input.email !== before.email;
-        if (emailChanged && before.status !== 'INVITATION_PENDING') {
-          // Criterion 3: it's the address they log in with.
-          throw invalidField('email', 'LOCKED');
-        }
-
-        const { roles, areas } = await lockActiveOptions(
-          tx,
-          input.roleIds,
-          input.areaIds,
-        );
-        await keepOneDirection(tx, before, roles);
-
-        if (emailChanged) {
-          const taken = await tx.user.findUnique({
-            where: { email: input.email },
-            select: { id: true, status: true },
-          });
-          if (taken) throw emailTaken(taken);
-        }
-        await tx.person.update({
-          where: { id: before.personId },
-          data: { firstName: input.firstName, lastName: input.lastName },
-        });
-        await tx.user.update({
-          where: { id: userId },
-          data: { email: input.email },
-        });
-        await tx.userRole.deleteMany({
-          where: { userId, roleId: { notIn: roles.map((r) => r.id) } },
-        });
-        await tx.userRole.createMany({
-          data: roles.map((r) => ({ userId, roleId: r.id })),
-          skipDuplicates: true,
-        });
-        await tx.userArea.deleteMany({
-          where: { userId, areaId: { notIn: areas.map((a) => a.id) } },
-        });
-        await tx.userArea.createMany({
-          data: areas.map((a) => ({ userId, areaId: a.id })),
-          skipDuplicates: true,
-        });
-        const after = await tx.user.findUniqueOrThrow({
-          where: { id: userId },
-          include: memberInclude,
-        });
-        return { before, after, emailChanged };
-      },
-    );
-
-    const changes = memberChanges(before, after);
-    if (changes) {
-      await this.recordSafely({
-        actorId: actor.personId,
-        action: 'member_updated',
-        entity: 'User',
-        entityId: userId,
-        outcome: 'success',
-        details: JSON.stringify(changes),
-        origin,
+      if (!locked || locked.status === 'INVITATION_CANCELLED') {
+        throw new NotFoundException({ statusCode: 404, code: 'NOT_FOUND' });
+      }
+      const before = await tx.user.findUniqueOrThrow({
+        where: { id: userId },
+        include: memberInclude,
       });
-    }
+      const emailChanged = input.email !== before.email;
+      if (emailChanged && before.status !== 'INVITATION_PENDING') {
+        // Criterion 3: it's the address they log in with.
+        throw invalidField('email', 'LOCKED');
+      }
+
+      const { roles, areas } = await lockActiveOptions(
+        tx,
+        input.roleIds,
+        input.areaIds,
+      );
+      await keepOneDirection(tx, before, roles);
+
+      if (emailChanged) {
+        const taken = await tx.user.findUnique({
+          where: { email: input.email },
+          select: { id: true, status: true },
+        });
+        if (taken) throw emailTaken(taken);
+      }
+      await tx.person.update({
+        where: { id: before.personId },
+        data: { firstName: input.firstName, lastName: input.lastName },
+      });
+      await tx.user.update({
+        where: { id: userId },
+        data: { email: input.email },
+      });
+      await tx.userRole.deleteMany({
+        where: { userId, roleId: { notIn: roles.map((r) => r.id) } },
+      });
+      await tx.userRole.createMany({
+        data: roles.map((r) => ({ userId, roleId: r.id })),
+        skipDuplicates: true,
+      });
+      await tx.userArea.deleteMany({
+        where: { userId, areaId: { notIn: areas.map((a) => a.id) } },
+      });
+      await tx.userArea.createMany({
+        data: areas.map((a) => ({ userId, areaId: a.id })),
+        skipDuplicates: true,
+      });
+      const after = await tx.user.findUniqueOrThrow({
+        where: { id: userId },
+        include: memberInclude,
+      });
+      // Logged in the same transaction: no change without its record.
+      const changes = memberChanges(before, after);
+      if (changes) {
+        await this.activityLog.record(
+          {
+            actorId: actor.personId,
+            action: 'member_updated',
+            entity: 'User',
+            entityId: userId,
+            outcome: 'success',
+            details: JSON.stringify(changes),
+            origin,
+          },
+          tx,
+        );
+      }
+      return { emailChanged };
+    });
     if (emailChanged) await this.resend(userId, actor, origin);
     return {
       member: await this.member(userId, actor),
@@ -701,4 +693,28 @@ async function lockActiveOptions(
   if (roles.length !== new Set(roleIds).size) throw invalidField('roleIds');
   if (areas.length !== new Set(areaIds).size) throw invalidField('areaIds');
   return { roles, areas };
+}
+
+/** A new person and user with "Invitación pendiente", roles, areas and link. */
+async function createInvited(
+  tx: Prisma.TransactionClient,
+  input: InviteMemberInput,
+  roles: { id: string }[],
+  areas: { id: string }[],
+  invitation: { tokenHash: string; invitedById: string; expiresAt: Date },
+): Promise<string> {
+  const { id } = await tx.user.create({
+    data: {
+      email: input.email,
+      status: 'INVITATION_PENDING',
+      person: {
+        create: { firstName: input.firstName, lastName: input.lastName },
+      },
+      roles: { create: roles.map((r) => ({ roleId: r.id })) },
+      areas: { create: areas.map((a) => ({ areaId: a.id })) },
+      invitations: { create: invitation },
+    },
+    select: { id: true },
+  });
+  return id;
 }
