@@ -86,21 +86,28 @@ export class AreasService {
     actor: SessionUser,
     origin: RequestOrigin,
   ): Promise<AreaSummary> {
+    // The area and its log row are saved together (ADR-004).
     const row = await saveUnique(() =>
-      this.prisma.area.create({
-        data: { name: input.name, nameKey: nameKey(input.name) },
-        include: summaryInclude,
+      this.prisma.$transaction(async (tx) => {
+        const row = await tx.area.create({
+          data: { name: input.name, nameKey: nameKey(input.name) },
+          include: summaryInclude,
+        });
+        await this.activityLog.record(
+          {
+            actorId: actor.personId,
+            action: 'area_created',
+            entity: 'Area',
+            entityId: row.id,
+            outcome: 'success',
+            details: JSON.stringify({ after: { name: row.name } }),
+            origin,
+          },
+          tx,
+        );
+        return row;
       }),
     );
-    await this.activityLog.record({
-      actorId: actor.personId,
-      action: 'area_created',
-      entity: 'Area',
-      entityId: row.id,
-      outcome: 'success',
-      details: JSON.stringify({ after: { name: row.name } }),
-      origin,
-    });
     return toSummary(row);
   }
 
@@ -116,26 +123,32 @@ export class AreasService {
   ): Promise<AreaSummary> {
     const before = await this.findActive(id);
     const row = await saveUnique(() =>
-      this.prisma.area.update({
-        where: { id },
-        data: { name: input.name, nameKey: nameKey(input.name) },
-        include: summaryInclude,
+      this.prisma.$transaction(async (tx) => {
+        const row = await tx.area.update({
+          where: { id },
+          data: { name: input.name, nameKey: nameKey(input.name) },
+          include: summaryInclude,
+        });
+        if (before.name !== row.name) {
+          await this.activityLog.record(
+            {
+              actorId: actor.personId,
+              action: 'area_renamed',
+              entity: 'Area',
+              entityId: id,
+              outcome: 'success',
+              details: JSON.stringify({
+                before: { name: before.name },
+                after: { name: row.name },
+              }),
+              origin,
+            },
+            tx,
+          );
+        }
+        return row;
       }),
     );
-    if (before.name !== row.name) {
-      await this.activityLog.record({
-        actorId: actor.personId,
-        action: 'area_renamed',
-        entity: 'Area',
-        entityId: id,
-        outcome: 'success',
-        details: JSON.stringify({
-          before: { name: before.name },
-          after: { name: row.name },
-        }),
-        origin,
-      });
-    }
     return toSummary(row);
   }
 
@@ -164,14 +177,17 @@ export class AreasService {
         });
       }
       await tx.area.update({ where: { id }, data: { active: false } });
-    });
-    await this.activityLog.record({
-      actorId: actor.personId,
-      action: 'area_deactivated',
-      entity: 'Area',
-      entityId: id,
-      outcome: 'success',
-      origin,
+      await this.activityLog.record(
+        {
+          actorId: actor.personId,
+          action: 'area_deactivated',
+          entity: 'Area',
+          entityId: id,
+          outcome: 'success',
+          origin,
+        },
+        tx,
+      );
     });
   }
 

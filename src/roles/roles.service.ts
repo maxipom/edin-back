@@ -162,28 +162,35 @@ export class RolesService {
     origin: RequestOrigin,
   ): Promise<RoleDetail> {
     const last = await this.prisma.role.aggregate({ _max: { priority: true } });
+    // The role and its log row are saved together (ADR-004).
     const row = await this.saveUnique(() =>
-      this.prisma.role.create({
-        data: {
-          name: input.name,
-          nameKey: roleNameKey(input.name),
-          description: input.description,
-          priority: (last._max.priority ?? 0) + 1,
-        },
-        include: roleDetailInclude,
+      this.prisma.$transaction(async (tx) => {
+        const row = await tx.role.create({
+          data: {
+            name: input.name,
+            nameKey: roleNameKey(input.name),
+            description: input.description,
+            priority: (last._max.priority ?? 0) + 1,
+          },
+          include: roleDetailInclude,
+        });
+        await this.activityLog.record(
+          {
+            actorId: actor.personId,
+            action: 'role_created',
+            entity: 'Role',
+            entityId: row.id,
+            outcome: 'success',
+            details: JSON.stringify({
+              after: { name: row.name, description: row.description },
+            }),
+            origin,
+          },
+          tx,
+        );
+        return row;
       }),
     );
-    await this.activityLog.record({
-      actorId: actor.personId,
-      action: 'role_created',
-      entity: 'Role',
-      entityId: row.id,
-      outcome: 'success',
-      details: JSON.stringify({
-        after: { name: row.name, description: row.description },
-      }),
-      origin,
-    });
     return this.detail(row);
   }
 
@@ -196,30 +203,39 @@ export class RolesService {
   ): Promise<RoleDetail> {
     const before = await this.findActive(id);
     const row = await this.saveUnique(() =>
-      this.prisma.role.update({
-        where: { id },
-        data: {
-          name: input.name,
-          nameKey: roleNameKey(input.name),
-          description: input.description,
-        },
-        include: roleDetailInclude,
+      this.prisma.$transaction(async (tx) => {
+        const row = await tx.role.update({
+          where: { id },
+          data: {
+            name: input.name,
+            nameKey: roleNameKey(input.name),
+            description: input.description,
+          },
+          include: roleDetailInclude,
+        });
+        if (
+          before.name !== row.name ||
+          before.description !== row.description
+        ) {
+          await this.activityLog.record(
+            {
+              actorId: actor.personId,
+              action: 'role_updated',
+              entity: 'Role',
+              entityId: id,
+              outcome: 'success',
+              details: JSON.stringify({
+                before: { name: before.name, description: before.description },
+                after: { name: row.name, description: row.description },
+              }),
+              origin,
+            },
+            tx,
+          );
+        }
+        return row;
       }),
     );
-    if (before.name !== row.name || before.description !== row.description) {
-      await this.activityLog.record({
-        actorId: actor.personId,
-        action: 'role_updated',
-        entity: 'Role',
-        entityId: id,
-        outcome: 'success',
-        details: JSON.stringify({
-          before: { name: before.name, description: before.description },
-          after: { name: row.name, description: row.description },
-        }),
-        origin,
-      });
-    }
     return this.detail(row);
   }
 
@@ -237,7 +253,7 @@ export class RolesService {
     actor: SessionUser,
     origin: RequestOrigin,
   ): Promise<RoleDetail> {
-    const { before, row } = await this.prisma.$transaction(async (tx) => {
+    const row = await this.prisma.$transaction(async (tx) => {
       const [locked] = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM role WHERE id = ${id}::uuid AND active FOR UPDATE`;
       if (!locked) throw notFound();
@@ -257,25 +273,32 @@ export class RolesService {
         where: { id },
         include: roleDetailInclude,
       });
-      return { before: current, row };
+      // Logged in the same transaction: a permission change never goes
+      // unrecorded (ADR-004).
+      const previous = current.permissions
+        .map((p) => PERMISSIONS[p.permission])
+        .sort();
+      const after = permissionsOf([row]);
+      if (previous.join() !== after.join()) {
+        await this.activityLog.record(
+          {
+            actorId: actor.personId,
+            action: 'role_permissions_updated',
+            entity: 'Role',
+            entityId: id,
+            outcome: 'success',
+            details: JSON.stringify({
+              before: { permissions: previous },
+              after: { permissions: after },
+            }),
+            origin,
+          },
+          tx,
+        );
+      }
+      return row;
     });
-    const detail = await this.detail(row);
-    const previous = before.permissions.map((p) => PERMISSIONS[p.permission]);
-    if (previous.sort().join() !== detail.permissions.join()) {
-      await this.activityLog.record({
-        actorId: actor.personId,
-        action: 'role_permissions_updated',
-        entity: 'Role',
-        entityId: id,
-        outcome: 'success',
-        details: JSON.stringify({
-          before: { permissions: previous },
-          after: { permissions: detail.permissions },
-        }),
-        origin,
-      });
-    }
-    return detail;
+    return this.detail(row);
   }
 
   /**
@@ -292,7 +315,11 @@ export class RolesService {
     origin: RequestOrigin,
   ): Promise<RoleDetail> {
     const wanted = [...new Set(documentTypeIds)];
-    const { before, row } = await this.prisma.$transaction(async (tx) => {
+    const names = (list: { documentType: { name: string } }[]) =>
+      list
+        .map((d) => d.documentType.name)
+        .sort((a, b) => a.localeCompare(b, 'es'));
+    const row = await this.prisma.$transaction(async (tx) => {
       const [locked] = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM role WHERE id = ${id}::uuid AND active FOR UPDATE`;
       if (!locked) throw notFound();
@@ -317,32 +344,35 @@ export class RolesService {
         data: wanted.map((documentTypeId) => ({ roleId: id, documentTypeId })),
         skipDuplicates: true,
       });
-      const row = await tx.role.findUniqueOrThrow({
+      const now = await tx.roleDocumentType.findMany({
+        where: { roleId: id },
+        select: { documentType: { select: { name: true } } },
+      });
+      const previous = names(before);
+      const current = names(now);
+      if (previous.join('\n') !== current.join('\n')) {
+        await this.activityLog.record(
+          {
+            actorId: actor.personId,
+            action: 'role_document_types_updated',
+            entity: 'Role',
+            entityId: id,
+            outcome: 'success',
+            details: JSON.stringify({
+              before: { documentTypes: previous },
+              after: { documentTypes: current },
+            }),
+            origin,
+          },
+          tx,
+        );
+      }
+      return tx.role.findUniqueOrThrow({
         where: { id },
         include: roleDetailInclude,
       });
-      return { before, row };
     });
-    const detail = await this.detail(row);
-    const names = (list: { name: string }[]) =>
-      list.map((d) => d.name).sort((a, b) => a.localeCompare(b, 'es'));
-    const previous = names(before.map((b) => b.documentType));
-    const current = names(detail.documentTypes.filter((d) => d.required));
-    if (previous.join('\n') !== current.join('\n')) {
-      await this.activityLog.record({
-        actorId: actor.personId,
-        action: 'role_document_types_updated',
-        entity: 'Role',
-        entityId: id,
-        outcome: 'success',
-        details: JSON.stringify({
-          before: { documentTypes: previous },
-          after: { documentTypes: current },
-        }),
-        origin,
-      });
-    }
-    return detail;
+    return this.detail(row);
   }
 
   /**
@@ -374,14 +404,17 @@ export class RolesService {
         });
       }
       await tx.role.update({ where: { id }, data: { active: false } });
-    });
-    await this.activityLog.record({
-      actorId: actor.personId,
-      action: 'role_deactivated',
-      entity: 'Role',
-      entityId: id,
-      outcome: 'success',
-      origin,
+      await this.activityLog.record(
+        {
+          actorId: actor.personId,
+          action: 'role_deactivated',
+          entity: 'Role',
+          entityId: id,
+          outcome: 'success',
+          origin,
+        },
+        tx,
+      );
     });
   }
 

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 /** HTTP request data stored with each event. */
@@ -27,8 +28,15 @@ export interface ActivityEvent {
 export class ActivityLogService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async record(event: ActivityEvent): Promise<void> {
-    await this.prisma.activityLog.create({
+  /**
+   * `db`: pass the transaction of the change being logged, so the change and
+   * its log row are saved together or not at all.
+   */
+  async record(
+    event: ActivityEvent,
+    db: Pick<Prisma.TransactionClient, 'activityLog'> = this.prisma,
+  ): Promise<void> {
+    await db.activityLog.create({
       data: {
         actorId: event.actorId,
         action: event.action,
