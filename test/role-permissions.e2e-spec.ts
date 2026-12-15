@@ -90,16 +90,24 @@ describe('Roles · assign permissions to roles (e2e)', () => {
       .expect(400);
   });
 
-  it('Dirección always keeps "Gestionar roles y permisos" (criterion 5)', async () => {
+  it('Dirección always keeps the team and roles permissions (criterion 5)', async () => {
     const direction = await prisma.role.findUniqueOrThrow({
       where: { key: 'DIRECTION' },
     });
     const all = Object.values(PERMISSIONS);
     const res = await call('put', `/roles/${direction.id}/permissions`)
-      .send({ permissions: all.filter((p) => p !== 'roles.manage') })
+      .send({
+        permissions: all.filter(
+          (p) => !['team.view', 'team.manage', 'roles.manage'].includes(p),
+        ),
+      })
       .expect(200);
     expect(res.body.permissions).toEqual([...all].sort());
-    expect(res.body.lockedPermissions).toEqual(['roles.manage']);
+    expect(res.body.lockedPermissions).toEqual([
+      'team.view',
+      'team.manage',
+      'roles.manage',
+    ]);
   });
 
   it('only who manages roles can change permissions (criterion 1)', async () => {

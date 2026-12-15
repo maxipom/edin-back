@@ -53,7 +53,7 @@ export interface RoleDocumentTypeOption {
 /** The role page (HU-10, criterion 5; HU-11). */
 export interface RoleDetail extends RoleSummary {
   permissions: Permission[];
-  /** Checked and disabled in the form: Dirección keeps roles.manage. */
+  /** Checked and disabled in the form: Dirección keeps the team and roles ones. */
   lockedPermissions: Permission[];
   /** Every professional document type, in screen order. */
   documentTypes: RoleDocumentTypeOption[];
@@ -88,8 +88,16 @@ type RoleDetailRow = Prisma.RoleGetPayload<{
   include: typeof roleDetailInclude;
 }>;
 
-/** Permissions Dirección can't lose (HU-11, criterion 5). */
-const DIRECTION_LOCKED: PermissionCode[] = ['ROLES_MANAGE'];
+/**
+ * Permissions Dirección can't lose (HU-11, criterion 5). Besides roles, the
+ * team ones: without them nobody could invite or disable members until
+ * someone gave them back (Maxi's decision, 15/12/2026).
+ */
+const DIRECTION_LOCKED: PermissionCode[] = [
+  'TEAM_VIEW',
+  'TEAM_MANAGE',
+  'ROLES_MANAGE',
+];
 
 function lockedOf(row: { key: RoleKey | null }): PermissionCode[] {
   return row.key === 'DIRECTION' ? DIRECTION_LOCKED : [];
@@ -218,7 +226,8 @@ export class RolesService {
   /**
    * "Guardar cambios" in the Permisos tab (HU-11). Replaces the whole set:
    * the join rows of unchecked permissions are removed (the log keeps the
-   * set before and after). Dirección always keeps roles.manage. Sessions
+   * set before and after). Dirección always keeps the team and roles
+   * permissions. Sessions
    * read permissions from the database, so the change applies on the next
    * request of everyone with the role (criterion 4).
    */
