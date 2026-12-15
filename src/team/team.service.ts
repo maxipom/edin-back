@@ -124,33 +124,34 @@ export class TeamService {
       throw emailTaken(existing);
     }
 
-    const [roles, areas] = await Promise.all([
-      this.prisma.role.findMany({
-        where: { id: { in: input.roleIds }, active: true },
-      }),
-      this.prisma.area.findMany({
-        where: { id: { in: input.areaIds }, active: true },
-      }),
-    ]);
-    if (roles.length !== new Set(input.roleIds).size) {
-      throw invalidField('roleIds');
-    }
-    if (areas.length !== new Set(input.areaIds).size) {
-      throw invalidField('areaIds');
-    }
-
     const token = newToken();
     const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
+    const invitation = {
+      tokenHash: hashToken(token),
+      invitedById: inviter.personId,
+      expiresAt,
+    };
     let userId: string;
+    let roles: { name: string }[];
     try {
-      if (existing) {
-        userId = await this.reinvite(existing.id, input, roles, areas, {
-          tokenHash: hashToken(token),
-          invitedById: inviter.personId,
-          expiresAt,
-        });
-      } else {
-        ({ id: userId } = await this.prisma.user.create({
+      ({ userId, roles } = await this.prisma.$transaction(async (tx) => {
+        const { roles, areas } = await lockActiveOptions(
+          tx,
+          input.roleIds,
+          input.areaIds,
+        );
+        if (existing) {
+          const userId = await reinvite(
+            tx,
+            existing.id,
+            input,
+            roles,
+            areas,
+            invitation,
+          );
+          return { userId, roles };
+        }
+        const { id: userId } = await tx.user.create({
           data: {
             email: input.email,
             status: 'INVITATION_PENDING',
@@ -159,17 +160,12 @@ export class TeamService {
             },
             roles: { create: roles.map((r) => ({ roleId: r.id })) },
             areas: { create: areas.map((a) => ({ areaId: a.id })) },
-            invitations: {
-              create: {
-                tokenHash: hashToken(token),
-                invitedById: inviter.personId,
-                expiresAt,
-              },
-            },
+            invitations: { create: invitation },
           },
           select: { id: true },
-        }));
-      }
+        });
+        return { userId, roles };
+      }));
     } catch (err) {
       // Two simultaneous invitations with the same email: the unique index
       // stops the second one.
@@ -203,46 +199,6 @@ export class TeamService {
       origin,
       'invitation_sent',
     );
-  }
-
-  /**
-   * Turns a cancelled invitation back into a pending one with the new
-   * data. Locks the row: if two invitations race, the second finds it
-   * pending and answers EMAIL_TAKEN.
-   */
-  private async reinvite(
-    userId: string,
-    input: InviteMemberInput,
-    roles: { id: string }[],
-    areas: { id: string }[],
-    invitation: { tokenHash: string; invitedById: string; expiresAt: Date },
-  ): Promise<string> {
-    return this.prisma.$transaction(async (tx) => {
-      const [locked] = await tx.$queryRaw<{ status: string }[]>`
-        SELECT status FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
-      if (locked?.status !== 'INVITATION_CANCELLED') {
-        throw emailTaken({ id: userId, status: locked?.status ?? 'UNKNOWN' });
-      }
-      const user = await tx.user.update({
-        where: { id: userId },
-        data: {
-          status: 'INVITATION_PENDING',
-          person: {
-            update: { firstName: input.firstName, lastName: input.lastName },
-          },
-        },
-      });
-      await tx.userRole.deleteMany({ where: { userId } });
-      await tx.userRole.createMany({
-        data: roles.map((r) => ({ userId, roleId: r.id })),
-      });
-      await tx.userArea.deleteMany({ where: { userId } });
-      await tx.userArea.createMany({
-        data: areas.map((a) => ({ userId, areaId: a.id })),
-      });
-      await tx.invitation.create({ data: { userId, ...invitation } });
-      return user.id;
-    });
   }
 
   /**
@@ -392,20 +348,11 @@ export class TeamService {
           throw invalidField('email', 'LOCKED');
         }
 
-        const [roles, areas] = await Promise.all([
-          tx.role.findMany({
-            where: { id: { in: input.roleIds }, active: true },
-          }),
-          tx.area.findMany({
-            where: { id: { in: input.areaIds }, active: true },
-          }),
-        ]);
-        if (roles.length !== new Set(input.roleIds).size) {
-          throw invalidField('roleIds');
-        }
-        if (areas.length !== new Set(input.areaIds).size) {
-          throw invalidField('areaIds');
-        }
+        const { roles, areas } = await lockActiveOptions(
+          tx,
+          input.roleIds,
+          input.areaIds,
+        );
         await keepOneDirection(tx, before, roles);
 
         if (emailChanged) {
@@ -675,4 +622,83 @@ function isUniqueViolation(err: unknown): boolean {
   return (
     err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002'
   );
+}
+
+/**
+ * Turns a cancelled invitation back into a pending one with the new data.
+ * Locks the row: if two invitations race, the second finds it pending and
+ * answers EMAIL_TAKEN. The person is new: preferred name and pronouns of the
+ * cancelled invitation don't carry over.
+ */
+async function reinvite(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  input: InviteMemberInput,
+  roles: { id: string }[],
+  areas: { id: string }[],
+  invitation: { tokenHash: string; invitedById: string; expiresAt: Date },
+): Promise<string> {
+  const [locked] = await tx.$queryRaw<{ status: string }[]>`
+    SELECT status FROM app_user WHERE id = ${userId}::uuid FOR UPDATE`;
+  if (locked?.status !== 'INVITATION_CANCELLED') {
+    throw emailTaken({ id: userId, status: locked?.status ?? 'UNKNOWN' });
+  }
+  const user = await tx.user.update({
+    where: { id: userId },
+    data: {
+      status: 'INVITATION_PENDING',
+      person: {
+        update: {
+          firstName: input.firstName,
+          lastName: input.lastName,
+          preferredName: null,
+          pronouns: null,
+        },
+      },
+    },
+  });
+  // Join rows only, no clinical data: the new invitation's roles and areas
+  // replace those of the cancelled one, and the activity log keeps the change.
+  await tx.userRole.deleteMany({ where: { userId } });
+  await tx.userRole.createMany({
+    data: roles.map((r) => ({ userId, roleId: r.id })),
+  });
+  await tx.userArea.deleteMany({ where: { userId } });
+  await tx.userArea.createMany({
+    data: areas.map((a) => ({ userId, areaId: a.id })),
+  });
+  await tx.invitation.create({ data: { userId, ...invitation } });
+  return user.id;
+}
+
+/**
+ * The active roles and areas among the ids, locked FOR SHARE until the
+ * transaction ends. Deactivating a role or area locks it FOR UPDATE and
+ * counts its people, so the two can't interleave: either the assignment
+ * waits and then finds it inactive (422), or the deactivation waits and then
+ * counts this person (409).
+ */
+async function lockActiveOptions(
+  tx: Prisma.TransactionClient,
+  roleIds: string[],
+  areaIds: string[],
+) {
+  if (roleIds.length > 0) {
+    await tx.$queryRaw`
+      SELECT id FROM role WHERE id = ANY(${roleIds}::uuid[]) FOR SHARE`;
+  }
+  if (areaIds.length > 0) {
+    await tx.$queryRaw`
+      SELECT id FROM area WHERE id = ANY(${areaIds}::uuid[]) FOR SHARE`;
+  }
+  // One query at a time: a transaction runs on a single connection.
+  const roles = await tx.role.findMany({
+    where: { id: { in: roleIds }, active: true },
+  });
+  const areas = await tx.area.findMany({
+    where: { id: { in: areaIds }, active: true },
+  });
+  if (roles.length !== new Set(roleIds).size) throw invalidField('roleIds');
+  if (areas.length !== new Set(areaIds).size) throw invalidField('areaIds');
+  return { roles, areas };
 }

@@ -52,8 +52,11 @@ export function toSessionUser(
   user: FullUser,
   currentTermsId: string | null,
 ): SessionUser {
+  // An inactive role grants nothing, even if a row still points to it:
+  // the rule fails closed.
   const roles = user.roles
     .map((ur) => ur.role)
+    .filter((r) => r.active)
     .sort((a, b) => a.priority - b.priority);
   const permissions = permissionsOf(roles);
   return {
