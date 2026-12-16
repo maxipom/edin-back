@@ -35,13 +35,18 @@ COPY --from=build /app/prisma.config.ts ./
 # Never as root.
 USER node
 EXPOSE 3000
-# Pending migrations first, then the app. Trade-off accepted for the test
-# environment: running the Prisma CLI here means `prisma` is a runtime
-# dependency, and it brings packages the app never loads (Prisma Studio,
-# PGlite). Before production, move migrations to a separate pre-deploy step
-# or image and put `prisma` back in devDependencies. If a migration fails the
-# container exits and the previous version keeps serving. Doing it here
+# Pending migrations first, then the app. If a migration fails the
+# container exits; hosts that wait for a healthy start before switching
+# traffic (Render does) keep serving the previous version. Migrating here
 # instead of in a host-specific "pre-deploy" step keeps the image portable
-# (Render's free plan has no pre-deploy step). Safe while there is a single
-# instance: `migrate deploy` takes a lock and skips applied migrations.
+# (Render's free plan has none). `migrate deploy` takes an advisory lock,
+# which needs the direct connection (not Neon's pooler).
+#
+# Trade-off accepted for the test environment only:
+# - `prisma` becomes a runtime dependency and brings packages the app never
+#   loads (Prisma Studio, PGlite).
+# - The app's database user can change tables.
+# Before production: migrations in a separate step or image with their own
+# database user, the app with a user without DDL rights, and `prisma` back
+# in devDependencies.
 CMD ["sh", "-c", "node_modules/.bin/prisma migrate deploy && exec node dist/main.js"]
