@@ -4,7 +4,9 @@
 # to dist/; the final image only carries dist/ and the runtime dependencies,
 # so it is smaller and has fewer packages that could have vulnerabilities.
 
-FROM node:24-slim AS build
+# Node pinned to an exact version so builds are reproducible; bump it on
+# purpose (Dependabot or by hand).
+FROM node:24.24.0-slim AS build
 WORKDIR /app
 # Prisma's migration engine needs OpenSSL, which the slim image lacks.
 RUN apt-get update && apt-get install -y --no-install-recommends openssl \
@@ -19,7 +21,7 @@ COPY . .
 RUN npm run build \
   && npm prune --omit=dev
 
-FROM node:24-slim
+FROM node:24.24.0-slim
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl \
   && rm -rf /var/lib/apt/lists/*
