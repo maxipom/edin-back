@@ -33,7 +33,11 @@ COPY --from=build /app/prisma.config.ts ./
 # Never as root.
 USER node
 EXPOSE 3000
-# Pending migrations first, then the app. If a migration fails the
+# Pending migrations first, then the app. Trade-off accepted for the test
+# environment: running the Prisma CLI here means `prisma` is a runtime
+# dependency, and it brings packages the app never loads (Prisma Studio,
+# PGlite). Before production, move migrations to a separate pre-deploy step
+# or image and put `prisma` back in devDependencies. If a migration fails the
 # container exits and the previous version keeps serving. Doing it here
 # instead of in a host-specific "pre-deploy" step keeps the image portable
 # (Render's free plan has no pre-deploy step). Safe while there is a single
