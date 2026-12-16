@@ -83,6 +83,39 @@ describe('Team · modify member (e2e)', () => {
     });
   });
 
+  it('Dirección sets the chosen name and pronouns; omitting them keeps them (HU-55, criteria 9, 10 and 13)', async () => {
+    await prisma.person.updateMany({
+      where: { user: { id: memberId } },
+      data: { preferredName: null, pronouns: null },
+    });
+    const res = await patch(
+      memberId,
+      body({ lastName: 'Gomez', preferredName: 'Ani', pronouns: 'Ella' }),
+    ).expect(200);
+    expect(res.body.member).toMatchObject({
+      firstName: 'Ani',
+      registeredFirstName: 'Ana',
+      preferredName: 'Ani',
+      pronouns: 'Ella',
+    });
+    const log = await prisma.activityLog.findFirstOrThrow({
+      where: { action: 'member_updated', entityId: memberId },
+      orderBy: { occurredAt: 'desc' },
+    });
+    expect(JSON.parse(log.details!)).toEqual({
+      before: { preferredName: null, pronouns: null },
+      after: { preferredName: 'Ani', pronouns: 'Ella' },
+    });
+
+    // A client that doesn't send them doesn't erase them.
+    const kept = await patch(memberId, body({ lastName: 'Gomez' })).expect(200);
+    expect(kept.body.member).toMatchObject({ preferredName: 'Ani' });
+    await prisma.person.updateMany({
+      where: { user: { id: memberId } },
+      data: { preferredName: null, pronouns: null },
+    });
+  });
+
   it('same rules as inviting (criterion 2)', async () => {
     const res = await patch(
       memberId,

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { chosenNameFields } from '../common/person-name.js';
 
 /**
  * Body of POST /team/invitations (HU-02, criteria 1 and 5).
@@ -37,8 +38,14 @@ export type InviteMemberInput = z.infer<typeof inviteMemberSchema>;
 
 /**
  * Body of PATCH /team/members/:userId (HU-07, criterion 2): the same fields
- * and rules as inviting. The email only changes for pending invitations.
+ * and rules as inviting, plus chosen name and pronouns (HU-55). The email
+ * only changes for pending invitations.
  */
-export const updateMemberSchema = inviteMemberSchema;
+export const updateMemberSchema = inviteMemberSchema.extend({
+  // HU-55, criterion 9: optional, so a client that doesn't send them keeps
+  // what the person set.
+  preferredName: chosenNameFields.preferredName.optional(),
+  pronouns: chosenNameFields.pronouns.optional(),
+});
 
 export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;

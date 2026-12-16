@@ -32,6 +32,7 @@ import {
   toMemberDetail,
 } from './member.js';
 import type { InviteMemberInput, UpdateMemberInput } from './team.schemas.js';
+import { shownFirstName } from '../common/person-name.js';
 
 export type { Member, MemberDetail, Option };
 
@@ -354,7 +355,13 @@ export class TeamService {
       }
       await tx.person.update({
         where: { id: before.personId },
-        data: { firstName: input.firstName, lastName: input.lastName },
+        data: {
+          firstName: input.firstName,
+          lastName: input.lastName,
+          // Undefined keeps the current value (HU-55, criterion 9).
+          preferredName: input.preferredName,
+          pronouns: input.pronouns,
+        },
       });
       await tx.user.update({
         where: { id: userId },
@@ -475,7 +482,7 @@ export class TeamService {
       await this.mail.send(
         invitationEmail({
           to: member.email,
-          firstName: row.person.preferredName ?? row.person.firstName,
+          firstName: shownFirstName(row.person),
           invitedBy: `${inviter.firstName} ${inviter.lastName}`,
           roles: member.roles,
           areas: member.areas,
@@ -594,6 +601,8 @@ function memberChanges(before: MemberRow, after: MemberRow) {
   const view = (row: MemberRow) => ({
     firstName: row.person.firstName,
     lastName: row.person.lastName,
+    preferredName: row.person.preferredName,
+    pronouns: row.person.pronouns,
     email: row.email,
     roles: row.roles.map(({ role }) => role.name).sort(),
     areas: row.areas.map(({ area }) => area.name).sort(),

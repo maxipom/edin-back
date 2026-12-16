@@ -235,6 +235,8 @@ describe('sortMembers', () => {
     firstName: 'Ana',
     registeredFirstName: 'Ana',
     lastName,
+    preferredName: null,
+    pronouns: null,
     email: `${lastName}@edin.test`,
     status: 'ACTIVE',
     roles: [],
