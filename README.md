@@ -107,8 +107,8 @@ Variables a cargar en el hosting (nunca en el repo):
 | --- | --- |
 | `NODE_ENV` | `production` (cookies `secure`, límites de pedidos activos) |
 | `DATABASE_URL` | la de Neon |
-| `CORS_ORIGINS` / `FRONTEND_URL` | la URL del front en Vercel |
-| `TRUST_PROXY` | obligatoria con `NODE_ENV=production` (sin ella no arranca): cantidad de proxies delante del back. Con Vercel reenviando a Render, probablemente `2`; confirmarla mirando qué IP queda en el registro de actividad |
+| `CORS_ORIGINS` / `FRONTEND_URL` | la URL del front en Vercel. El front reenvía `/api` al back (rewrites de Next) para que la cookie de sesión `lax` sea del mismo sitio: sin ese reenvío el login parece andar pero la sesión no persiste |
+| `TRUST_PROXY` | obligatoria con `NODE_ENV=production` (sin ella no arranca): cantidad de proxies delante del back. Arrancar con `1`. Un valor más alto que los proxies reales deja que el cliente falsee su IP con `X-Forwarded-For`. Para subirla (Vercel reenviando a Render puede necesitar `2`), mandar un pedido con un `X-Forwarded-For` inventado y confirmar que esa IP no aparece en el registro de actividad |
 | `GOOGLE_*` | opcionales; sin ellas el ingreso con Google queda apagado |
 | `SMTP_URL` | opcional; sin ella los correos fallan con 503 (el plan gratis de Render bloquea los puertos 465 y 587) |
 
