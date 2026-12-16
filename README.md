@@ -108,7 +108,7 @@ Variables a cargar en el hosting (nunca en el repo):
 | `NODE_ENV` | `production` (cookies `secure`, límites de pedidos activos) |
 | `DATABASE_URL` | la de Neon |
 | `CORS_ORIGINS` / `FRONTEND_URL` | la URL del front en Vercel |
-| `TRUST_PROXY` | cantidad de proxies delante del back; confirmarla mirando qué IP queda en el registro de actividad |
+| `TRUST_PROXY` | obligatoria con `NODE_ENV=production` (sin ella no arranca): cantidad de proxies delante del back. Con Vercel reenviando a Render, probablemente `2`; confirmarla mirando qué IP queda en el registro de actividad |
 | `GOOGLE_*` | opcionales; sin ellas el ingreso con Google queda apagado |
 | `SMTP_URL` | opcional; sin ella los correos fallan con 503 (el plan gratis de Render bloquea los puertos 465 y 587) |
 
@@ -116,7 +116,7 @@ Los datos del entorno de prueba son inventados: nunca cargar pacientes reales.
 
 Reglas del entorno de prueba (acordadas con Maxi el 16/12, que aprobó usar Render y Neon solo para esto):
 
-- **Solo datos inventados.** `npm run db:seed` crea usuarios de prueba; nunca cargar datos reales de pacientes ni del equipo.
+- **Solo datos inventados.** `npm run db:seed` crea usuarios de prueba: correrlo siempre con un `SEED_PASSWORD` propio y aleatorio, nunca con el de local. Nunca cargar datos reales de pacientes ni del equipo.
 - **Las migraciones se aplican solas** al deployar `develop`. Antes de mergear una migración con `DROP`, `DELETE` o cambios de tipo, revisarla a mano (ADR-005: nada se borra físicamente).
 - **Logs:** Render guarda la salida de la app. Ningún log ni mensaje de error debe llevar datos de personas.
 - **`TRUST_PROXY`:** si está mal, la IP que queda en el registro de actividad es la del proxy (ADR-004). Verificarla después de cada cambio de hosting.
