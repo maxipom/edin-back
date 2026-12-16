@@ -165,10 +165,18 @@ enum DocumentScope {
 }
 
 /// TipoDocumento in the domain model (HU-12). Types are data: the base ones
-/// come with the HU-12 migration. Never deleted (ADR-005): `active`.
+/// come with the HU-12 migration; Dirección adds, modifies and deletes the
+/// rest (HU-53, HU-54). Never deleted physically (ADR-005): `active`.
 model DocumentType {
   id        String           @id @default(uuid()) @db.Uuid
-  name      String           @unique
+  name      String
+  /// The name without accents, lowercase (nameKey()): unique among active
+  /// types (HU-53, criterion 5). Null once deleted, so the name can be
+  /// used again.
+  nameKey   String?          @unique @map("name_key")
+  /// Comes with the system (seeded): can't be modified or deleted (HU-53,
+  /// criterion 8). Types added by the center are false.
+  isSystem  Boolean          @default(false) @map("is_system")
   scope     DocumentScope    @default(PROFESSIONAL)
   /// Empty: "No lleva firma".
   signers   DocumentSigner[]

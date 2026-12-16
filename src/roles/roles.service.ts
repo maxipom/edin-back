@@ -48,6 +48,8 @@ export interface RoleDocumentTypeOption {
   expires: boolean;
   /** Checked: everyone with the role must have it in their file. */
   required: boolean;
+  /** Comes with the system: no "more actions" menu (HU-53, criterion 8). */
+  isSystem: boolean;
 }
 
 /** The role page (HU-10, criterion 5; HU-11). */
@@ -113,6 +115,7 @@ function toDetail(row: RoleDetailRow, catalog: DocumentType[]): RoleDetail {
       signers: d.signers,
       expires: d.expires,
       required: required.has(d.id),
+      isSystem: d.isSystem,
     })),
     permissions: permissionsOf([row]),
     lockedPermissions: lockedOf(row).map((code) => PERMISSIONS[code]),
