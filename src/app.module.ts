@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { validateEnv } from './config/env.js';
 import { AreasModule } from './areas/areas.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { DocumentTypesModule } from './document-types/document-types.module.js';
 import { HealthModule } from './health/health.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
@@ -26,6 +27,7 @@ import { ThrottlingModule } from './throttling/throttling.module.js';
     TeamModule,
     RolesModule,
     AreasModule,
+    DocumentTypesModule,
     TermsModule,
     OnboardingModule,
     PasswordResetModule,

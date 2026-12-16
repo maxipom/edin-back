@@ -19,6 +19,8 @@ const DOC_ORDER = ['Acuerdo de trabajo', 'Título profesional', 'Matrícula'];
 const docType = (name: string) => ({
   id: name,
   name,
+  nameKey: name.toLowerCase(),
+  isSystem: true,
   scope: 'PROFESSIONAL' as const,
   signers: [],
   expires: false,

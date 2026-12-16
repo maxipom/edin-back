@@ -50,7 +50,9 @@ describe('Roles · required documents (e2e)', () => {
     const res = await call('get', `/roles/${roleId}`).expect(200);
     const role = res.body as RoleDetail;
     expect(role.requiredDocumentCount).toBe(0);
-    expect(role.documentTypes.map((d) => d.name)).toEqual([
+    // Only the system ones: other files add types of their own (HU-53).
+    const system = role.documentTypes.filter((d) => d.isSystem);
+    expect(system.map((d) => d.name)).toEqual([
       'Acuerdo de trabajo',
       'Título profesional',
       'Matrícula',
@@ -59,12 +61,12 @@ describe('Roles · required documents (e2e)', () => {
       'Apto psicofísico',
       'Certificado de vacunación',
     ]);
-    expect(role.documentTypes[0]).toMatchObject({
+    expect(system[0]).toMatchObject({
       signers: ['MEMBER', 'DIRECTION'],
       expires: false,
       required: false,
     });
-    expect(role.documentTypes[3]).toMatchObject({ signers: [], expires: true });
+    expect(system[3]).toMatchObject({ signers: [], expires: true });
   });
 
   it('saves the checked documents and logs before and after', async () => {

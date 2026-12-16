@@ -48,6 +48,8 @@ export interface RoleDocumentTypeOption {
   expires: boolean;
   /** Checked: everyone with the role must have it in their file. */
   required: boolean;
+  /** Comes with the system: no "more actions" menu (HU-53, criterion 8). */
+  isSystem: boolean;
 }
 
 /** The role page (HU-10, criterion 5; HU-11). */
@@ -113,6 +115,7 @@ function toDetail(row: RoleDetailRow, catalog: DocumentType[]): RoleDetail {
       signers: d.signers,
       expires: d.expires,
       required: required.has(d.id),
+      isSystem: d.isSystem,
     })),
     permissions: permissionsOf([row]),
     lockedPermissions: lockedOf(row).map((code) => PERMISSIONS[code]),
@@ -323,6 +326,12 @@ export class RolesService {
       const [locked] = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM role WHERE id = ${id}::uuid AND active FOR UPDATE`;
       if (!locked) throw notFound();
+      // Shared lock on the types: deleting one (HU-54) waits for this save,
+      // or this save waits and then finds it inactive.
+      if (wanted.length > 0) {
+        await tx.$queryRaw`
+          SELECT id FROM document_type WHERE id = ANY(${wanted}::uuid[]) FOR SHARE`;
+      }
       const valid = await tx.documentType.count({
         where: { ...REQUIRABLE, id: { in: wanted } },
       });
