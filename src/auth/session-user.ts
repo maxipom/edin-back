@@ -6,6 +6,7 @@ import type {
   UserRole,
 } from '../generated/prisma/client.js';
 import { type Permission, permissionsOf } from './permissions.js';
+import { shownFirstName } from '../common/person-name.js';
 
 /** What the rest of the backend (and the front end) knows about the logged-in user. */
 export interface SessionUser {
@@ -63,7 +64,8 @@ export function toSessionUser(
     id: user.id,
     personId: user.personId,
     email: user.email,
-    firstName: user.person.preferredName ?? user.person.firstName,
+    // The menu shows the name they go by (HU-56, criterion 6).
+    firstName: shownFirstName(user.person),
     lastName: user.person.lastName,
     roles: roles.map((r) => r.name),
     permissions,

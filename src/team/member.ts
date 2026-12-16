@@ -3,6 +3,7 @@ import type {
   DocumentType,
   Prisma,
 } from '../generated/prisma/client.js';
+import { shownFirstName } from '../common/person-name.js';
 
 /** Status shown on the member's card. "Expired" is computed, not stored. */
 export type MemberStatus =
@@ -28,6 +29,10 @@ export interface Member {
   /** The first name as registered, so the search also finds it (HU-05, criterion 5). */
   registeredFirstName: string;
   lastName: string;
+  /** "Nombre elegido" (HU-55); null: they go by their first name. */
+  preferredName: string | null;
+  /** Shown after the name where the person is presented (HU-56, criterion 2). */
+  pronouns: string | null;
   email: string;
   status: MemberStatus;
   roles: string[];
@@ -92,9 +97,11 @@ export function toMember(row: MemberRow, now: Date): Member {
     .map((r) => r.name);
   return {
     userId: row.id,
-    firstName: row.person.preferredName ?? row.person.firstName,
+    firstName: shownFirstName(row.person),
     registeredFirstName: row.person.firstName,
     lastName: row.person.lastName,
+    preferredName: row.person.preferredName,
+    pronouns: row.person.pronouns,
     email: row.email,
     status,
     roles,

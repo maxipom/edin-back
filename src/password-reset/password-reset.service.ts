@@ -22,6 +22,7 @@ import {
   passwordChangedEmail,
   passwordResetEmail,
 } from './password-reset-email.js';
+import { shownFirstName } from '../common/person-name.js';
 
 /** The link works for 1 hour (HU-04, criterion 6). */
 export const RESET_TTL_MS = 60 * 60 * 1000;
@@ -345,7 +346,7 @@ export class PasswordResetService {
 }
 
 function firstNameOf(user: UserWithPerson): string {
-  return user.person.preferredName ?? user.person.firstName;
+  return shownFirstName(user.person);
 }
 
 function linkNoLongerWorks(): GoneException {

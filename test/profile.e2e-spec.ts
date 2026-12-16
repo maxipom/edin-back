@@ -66,7 +66,73 @@ describe('Profile · my profile (e2e)', () => {
     ).toBe(logsBefore);
   });
 
+  it('changes my chosen name and pronouns, and logs before and after (HU-55, criteria 2, 5, 6 and 13)', async () => {
+    const { personId } = await prepareMember(prisma, MEMBER, ['Terapeuta'], {
+      firstName: 'Ana',
+      lastName: 'Gómez',
+    });
+    await prisma.person.update({
+      where: { id: personId },
+      data: { preferredName: null, pronouns: null },
+    });
+    const cookie = await login(app, MEMBER);
+    const save = (body: object) =>
+      request(app.getHttpServer())
+        .patch('/profile')
+        .set('Cookie', cookie)
+        .send(body);
+
+    const res = await save({
+      preferredName: '  Ani ',
+      pronouns: 'Elle',
+    }).expect(200);
+    expect(res.body).toMatchObject({
+      firstName: 'Ana',
+      preferredName: 'Ani',
+      pronouns: 'Elle',
+    });
+    // The menu reads the session user: it shows the chosen name right away.
+    const me = await request(app.getHttpServer())
+      .get('/auth/me')
+      .set('Cookie', cookie)
+      .expect(200);
+    expect(me.body.user).toMatchObject({ firstName: 'Ani', lastName: 'Gómez' });
+
+    // Only spaces counts as empty; same values log nothing.
+    await save({ preferredName: '   ', pronouns: null }).expect(200);
+    await save({ preferredName: null, pronouns: null }).expect(200);
+    const logs = await prisma.activityLog.findMany({
+      where: { action: 'profile_updated', entityId: personId },
+      orderBy: { occurredAt: 'desc' },
+      take: 2,
+    });
+    expect(logs.map((l) => JSON.parse(l.details!))).toEqual([
+      {
+        before: { preferredName: 'Ani', pronouns: 'Elle' },
+        after: { preferredName: null, pronouns: null },
+      },
+      {
+        before: { preferredName: null, pronouns: null },
+        after: { preferredName: 'Ani', pronouns: 'Elle' },
+      },
+    ]);
+    expect(logs[0]!.actorId).toBe(personId);
+
+    const tooLong = await save({
+      preferredName: 'x'.repeat(41),
+      pronouns: 'y'.repeat(21),
+    }).expect(400);
+    expect(tooLong.body.fields).toEqual({
+      preferredName: 'TOO_LONG',
+      pronouns: 'TOO_LONG',
+    });
+  });
+
   it('needs a session', async () => {
     await request(app.getHttpServer()).get('/profile').expect(401);
+    await request(app.getHttpServer())
+      .patch('/profile')
+      .send({ preferredName: null, pronouns: null })
+      .expect(401);
   });
 });
