@@ -100,6 +100,21 @@ describe('Document types · add, modify and delete (e2e)', () => {
       expires: false,
     });
 
+    const taken = await call('patch', `/document-types/${custom.id}`)
+      .send({ name: 'matricula', signers: [], expires: false })
+      .expect(409);
+    expect(taken.body.fields).toEqual({ name: 'TAKEN' });
+
+    // Saving with no changes doesn't add a log entry.
+    await call('patch', `/document-types/${custom.id}`)
+      .send({ name: `${name} b`, signers: [], expires: false })
+      .expect(200);
+    expect(
+      await prisma.activityLog.count({
+        where: { action: 'document_type_updated', entityId: custom.id },
+      }),
+    ).toBe(1);
+
     await call('patch', `/document-types/${system.id}`)
       .send({ name: 'Otro', signers: [], expires: false })
       .expect(404);
@@ -157,5 +172,24 @@ describe('Document types · add, modify and delete (e2e)', () => {
       .set('Cookie', member)
       .send({ name: 'Nada', signers: [], expires: false })
       .expect(403);
+    const id = '00000000-0000-4000-8000-000000000000';
+    const server = request(app.getHttpServer());
+    await server
+      .patch(`/document-types/${id}`)
+      .set('Cookie', member)
+      .send({ name: 'Nada', signers: [], expires: false })
+      .expect(403);
+    await server
+      .get(`/document-types/${id}/usage`)
+      .set('Cookie', member)
+      .expect(403);
+    await server
+      .post(`/document-types/${id}/deactivate`)
+      .set('Cookie', member)
+      .expect(403);
+    await server
+      .post('/document-types')
+      .send({ name: 'Nada', signers: [], expires: false })
+      .expect(401);
   });
 });

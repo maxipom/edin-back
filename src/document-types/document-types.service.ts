@@ -96,6 +96,9 @@ export class DocumentTypesService {
   ): Promise<DocumentTypeView> {
     const row = await saveUnique(() =>
       this.prisma.$transaction(async (tx) => {
+        // Two adds at once wait for each other, so each one is last.
+        await tx.$queryRaw`
+          SELECT id FROM document_type ORDER BY position DESC LIMIT 1 FOR UPDATE`;
         const last = await tx.documentType.aggregate({
           _max: { position: true },
         });
@@ -136,9 +139,10 @@ export class DocumentTypesService {
     actor: SessionUser,
     origin: RequestOrigin,
   ): Promise<DocumentTypeView> {
-    const before = await this.findEditable(id);
     const row = await saveUnique(() =>
       this.prisma.$transaction(async (tx) => {
+        // Locked so a delete at the same time can't be undone by this save.
+        const before = await lockEditable(tx, id);
         const row = await tx.documentType.update({
           where: { id },
           data: {
@@ -189,11 +193,7 @@ export class DocumentTypesService {
     origin: RequestOrigin,
   ): Promise<DocumentTypeDeleted> {
     return this.prisma.$transaction(async (tx) => {
-      const [locked] = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM document_type
-        WHERE id = ${id}::uuid AND active AND NOT is_system FOR UPDATE`;
-      if (!locked) throw notFound();
-      const row = await tx.documentType.findUniqueOrThrow({ where: { id } });
+      const row = await lockEditable(tx, id);
       const roles = await this.rolesRequiring(tx, id);
       const peopleCount = await tx.user.count({ where: holdersOf(id) });
       await tx.roleDocumentType.deleteMany({ where: { documentTypeId: id } });
@@ -236,6 +236,19 @@ export class DocumentTypesService {
     if (!row) throw notFound();
     return row;
   }
+}
+
+/** Locks an active type added by the center; else 404. */
+async function lockEditable(
+  tx: Prisma.TransactionClient,
+  id: string,
+): Promise<DocumentType> {
+  const [locked] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM document_type
+    WHERE id = ${id}::uuid AND active AND NOT is_system
+      AND scope = 'PROFESSIONAL' FOR UPDATE`;
+  if (!locked) throw notFound();
+  return tx.documentType.findUniqueOrThrow({ where: { id } });
 }
 
 /** The unique-name violation → 409 { fields: { name: "TAKEN" } } (HU-53, criterion 5). */
