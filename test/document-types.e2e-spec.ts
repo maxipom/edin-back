@@ -1,7 +1,10 @@
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import type { DocumentTypeView } from '../src/document-types/document-types.service.js';
+import type {
+  DocumentTypeUsage,
+  DocumentTypeView,
+} from '../src/document-types/document-types.service.js';
 import type { PrismaService } from '../src/prisma/prisma.service.js';
 import type { RoleDetail } from '../src/roles/roles.service.js';
 import { login, prepareMember, startApp } from './helpers.js';
@@ -12,7 +15,7 @@ import { login, prepareMember, startApp } from './helpers.js';
 const DIRECTOR = 'e2e-doctypes-director@edin.test';
 const MEMBER = 'e2e-doctypes-member@edin.test';
 
-describe('Document types · add (e2e)', () => {
+describe('Document types · add, modify and delete (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   let director: string;
@@ -81,6 +84,70 @@ describe('Document types · add (e2e)', () => {
     await call('post', '/document-types')
       .send({ name: 'x'.repeat(81), signers: [], expires: false })
       .expect(400);
+  });
+
+  it('modifies a type added by the center, never a system one', async () => {
+    const types = (await call('get', `/roles/${roleId}`)).body as RoleDetail;
+    const custom = types.documentTypes.find((d) => d.name === name)!;
+    const system = types.documentTypes.find((d) => d.isSystem)!;
+
+    const res = await call('patch', `/document-types/${custom.id}`)
+      .send({ name: `${name} b`, signers: [], expires: false })
+      .expect(200);
+    expect(res.body).toMatchObject({
+      name: `${name} b`,
+      signers: [],
+      expires: false,
+    });
+
+    await call('patch', `/document-types/${system.id}`)
+      .send({ name: 'Otro', signers: [], expires: false })
+      .expect(404);
+    await call('post', `/document-types/${system.id}/deactivate`).expect(404);
+
+    const log = await prisma.activityLog.findFirst({
+      where: { action: 'document_type_updated', entityId: custom.id },
+    });
+    expect(JSON.parse(log!.details!)).toEqual({
+      before: { name, signers: ['MEMBER'], expires: true },
+      after: { name: `${name} b`, signers: [], expires: false },
+    });
+  });
+
+  it('deletes: says who asks for it, leaves every role and frees the name', async () => {
+    const before = (await call('get', `/roles/${roleId}`)).body as RoleDetail;
+    const custom = before.documentTypes.find((d) => d.name === `${name} b`)!;
+    const [first] = before.documentTypes;
+    await call('put', `/roles/${roleId}/document-types`)
+      .send({ documentTypeIds: [first!.id, custom.id] })
+      .expect(200);
+
+    const usage = (await call('get', `/document-types/${custom.id}/usage`))
+      .body as DocumentTypeUsage;
+    expect(usage).toEqual({ roles: [roleName], uploadedCount: 0 });
+
+    const deleted = await call(
+      'post',
+      `/document-types/${custom.id}/deactivate`,
+    ).expect(200);
+    expect(deleted.body).toEqual({ peopleCount: 1 });
+
+    const after = (await call('get', `/roles/${roleId}`)).body as RoleDetail;
+    expect(after.documentTypes.some((d) => d.id === custom.id)).toBe(false);
+    expect(after.requiredDocumentCount).toBe(1);
+    await call('get', `/document-types/${custom.id}/usage`).expect(404);
+
+    // The name can be used again.
+    await call('post', '/document-types')
+      .send({ name: `${name} B`, signers: [], expires: false })
+      .expect(201);
+
+    const log = await prisma.activityLog.findFirst({
+      where: { action: 'document_type_deleted', entityId: custom.id },
+    });
+    expect(JSON.parse(log!.details!)).toMatchObject({
+      before: { name: `${name} b`, roles: [roleName] },
+    });
   });
 
   it('needs "Gestionar roles y permisos"', async () => {

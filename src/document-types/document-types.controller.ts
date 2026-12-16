@@ -1,4 +1,15 @@
-import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import type { Request } from 'express';
 import { CurrentSession } from '../auth/decorators.js';
 import { PermissionGuard, RequirePermission } from '../auth/permissions.js';
@@ -10,12 +21,14 @@ import {
   fieldValidationPipe,
 } from './document-types.schemas.js';
 import {
+  type DocumentTypeDeleted,
   DocumentTypesService,
+  type DocumentTypeUsage,
   type DocumentTypeView,
 } from './document-types.service.js';
 
 /**
- * Document types added by the center (HU-53), managed from the
+ * Document types added by the center (HU-53, HU-54), managed from the
  * "Documentos requeridos" tab of a role. Same permission as the tab.
  */
 @Controller('document-types')
@@ -36,5 +49,36 @@ export class DocumentTypesController {
     @Req() req: Request,
   ): Promise<DocumentTypeView> {
     return this.documentTypes.create(body, session.user, originOf(req));
+  }
+
+  /** PATCH /document-types/:id → same errors as POST; 404 for system types. */
+  @Patch(':id')
+  update(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body({ schema: documentTypeInputSchema, pipes: [fieldValidationPipe] })
+    body: DocumentTypeInput,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<DocumentTypeView> {
+    return this.documentTypes.update(id, body, session.user, originOf(req));
+  }
+
+  /** GET /document-types/:id/usage → { roles, uploadedCount }. */
+  @Get(':id/usage')
+  usage(
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<DocumentTypeUsage> {
+    return this.documentTypes.usage(id);
+  }
+
+  /** POST /document-types/:id/deactivate → { peopleCount }. 404 for system types. */
+  @Post(':id/deactivate')
+  @HttpCode(200)
+  deactivate(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<DocumentTypeDeleted> {
+    return this.documentTypes.deactivate(id, session.user, originOf(req));
   }
 }
