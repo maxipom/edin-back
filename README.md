@@ -91,3 +91,25 @@ En local los correos van a **Mailpit**, que levanta `npm run db:up` junto con la
 
 - `SMTP_URL=smtp://localhost:1025` en `.env` lo activa. Si la dejás vacía, los correos no se mandan: quedan en memoria y se registra una línea en el log (así corre el CI).
 - El proveedor real para prueba y producción todavía no está elegido: va a ser otro SMTP en la misma variable, sin cambiar código.
+
+## Entorno de prueba (deploy)
+
+El back se publica como imagen Docker (`Dockerfile`), así que corre en cualquier hosting que acepte Docker (ADR-003). Hoy el entorno de prueba usa planes gratis:
+
+- **Back:** Render, servicio web Docker desde la rama `develop` (se redeploya solo con cada push). En el plan gratis se duerme tras 15 minutos sin uso y tarda cerca de un minuto en despertar.
+- **Base:** Neon (Postgres). Usar la conexión directa (sin `-pooler`) con `sslmode=require`.
+
+Al arrancar, el contenedor aplica las migraciones pendientes (`prisma migrate deploy`) y después levanta la app. Si una migración falla, la versión nueva no arranca y sigue la anterior.
+
+Variables a cargar en el hosting (nunca en el repo):
+
+| Variable | Valor en prueba |
+| --- | --- |
+| `NODE_ENV` | `production` (cookies `secure`, límites de pedidos activos) |
+| `DATABASE_URL` | la de Neon |
+| `CORS_ORIGINS` / `FRONTEND_URL` | la URL del front en Vercel |
+| `TRUST_PROXY` | cantidad de proxies delante del back; confirmarla mirando qué IP queda en el registro de actividad |
+| `GOOGLE_*` | opcionales; sin ellas el ingreso con Google queda apagado |
+| `SMTP_URL` | opcional; sin ella los correos fallan con 503 (el plan gratis de Render bloquea los puertos 465 y 587) |
+
+Los datos del entorno de prueba son inventados: nunca cargar pacientes reales.
