@@ -69,3 +69,13 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # The deploy image (Dockerfile) must keep building: Render builds it on
+  # every push to develop, and a broken image would only show up there.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build image
+        run: docker build -t edin-back:ci .
