@@ -76,6 +76,26 @@ export class TeamService {
   }
 
   /**
+   * Options of the "Función" filter on Equipo (HU-05, criterion 6): every
+   * active role except Terapeuta, in the order of "Roles y permisos".
+   * Therapists are found by "Área". It goes by the role's key and not by
+   * the "records.treat" permission because Dirección has it too. Roles are
+   * data, so the list comes from the database, including roles nobody has.
+   */
+  async functions(): Promise<string[]> {
+    const roles = await this.prisma.role.findMany({
+      where: {
+        active: true,
+        // `key` is null for the roles Dirección creates: keep those.
+        OR: [{ key: null }, { key: { not: 'THERAPIST' } }],
+      },
+      orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }],
+      select: { name: true },
+    });
+    return roles.map((role) => role.name);
+  }
+
+  /**
    * Everyone on the Equipo screen (HU-05): active and disabled members and
    * pending or expired invitations, already in the screen's order. Search
    * and filters happen in the front end: the center has about 15 people.

@@ -117,6 +117,16 @@ export class TeamController {
     return this.team.cancelInvitation(userId, session.user, originOf(req));
   }
 
+  /**
+   * GET /team/functions → role names for the "Función" filter (HU-05,
+   * criterion 6). Same permission as the team list.
+   */
+  @Get('functions')
+  @RequirePermission('team.view')
+  functions(): Promise<string[]> {
+    return this.team.functions();
+  }
+
   /** GET /team/options → roles and areas for the invitation form. */
   @Get('options')
   @RequirePermission('team.manage')

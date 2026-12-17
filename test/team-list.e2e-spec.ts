@@ -144,6 +144,26 @@ describe('Team · list members (e2e)', () => {
     expect(res.body).toMatchObject({ code: 'FORBIDDEN' });
   });
 
+  it('"Función" lists every active role but Terapeuta (criterion 6)', async () => {
+    const { body } = await get('/team/functions', COORDINATOR).expect(200);
+    const functions = body as string[];
+    expect(functions).toEqual(
+      expect.arrayContaining([
+        'Dirección',
+        'Coordinación',
+        'Admisión',
+        'Secretaría',
+      ]),
+    );
+    // Therapists are found by "Área".
+    expect(functions).not.toContain('Terapeuta');
+    // Same order as "Roles y permisos": by priority.
+    expect(functions.indexOf('Dirección')).toBeLessThan(
+      functions.indexOf('Coordinación'),
+    );
+    await get('/team/functions', THERAPIST).expect(403);
+  });
+
   it('Coordinación sees the team but cannot invite (criterion 16)', async () => {
     const coordinator = await prisma.user.findUniqueOrThrow({
       where: { email: COORDINATOR },
