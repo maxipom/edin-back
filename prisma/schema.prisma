@@ -33,8 +33,10 @@ model Person {
   phone         String?
   /// Contact email. Not the login one (that is User.email).
   email         String?
-  /// Home address as written, in one line (HU-22, criterion 2).
+  /// Street and number as written (HU-22, criterion 2).
   address       String?
+  /// "CABA": shown after the address.
+  city          String?
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
@@ -88,20 +90,25 @@ model User {
   createdAt             DateTime   @default(now()) @map("created_at")
   updatedAt             DateTime   @updatedAt @map("updated_at")
 
-  person           Person                  @relation(fields: [personId], references: [id])
-  roles            UserRole[]
-  areas            UserArea[]
-  sessions         Session[]
-  invitations      Invitation[]
-  passwordResets   PasswordReset[]
+  person                Person                  @relation(fields: [personId], references: [id])
+  roles                 UserRole[]
+  areas                 UserArea[]
+  sessions              Session[]
+  invitations           Invitation[]
+  passwordResets        PasswordReset[]
   /// Terms of use and e-signature accepted (HU-03).
-  termsAcceptances TermsAcceptance[]
+  termsAcceptances      TermsAcceptance[]
   /// Clinical records where this user is the treating therapist.
-  clinicalRecords  ClinicalRecord[]
-  evolutions       Evolution[]
-  diagnoses        Diagnosis[]
-  recordsClosed    ClinicalRecordClosure[] @relation("ClosedBy")
-  recordsReopened  ClinicalRecordClosure[] @relation("ReopenedBy")
+  clinicalRecords       ClinicalRecord[]
+  evolutions            Evolution[]
+  diagnoses             Diagnosis[]
+  recordsClosed         ClinicalRecordClosure[] @relation("ClosedBy")
+  recordsReopened       ClinicalRecordClosure[] @relation("ReopenedBy")
+  admissionsInCharge    Admission[]             @relation("InCharge")
+  admissionsAssigned    Admission[]             @relation("AssignedBy")
+  admissionAnswers      AdmissionAnswer[]
+  admissionsClosed      AdmissionClosure[]      @relation("AdmissionClosedBy")
+  admissionsReactivated AdmissionClosure[]      @relation("AdmissionReactivatedBy")
 
   // "user" is a reserved word in PostgreSQL (`SELECT * FROM user` returns
   // the current DB user), so the table is called app_user.
@@ -358,7 +365,7 @@ enum SessionModality {
 }
 
 /// Paciente in the domain model. Name, DNI and contact data live in its
-/// Person; the admission form (Ficha) comes with its own story.
+/// Person; the rest of the form (Ficha) are the answers of its admissions.
 model Patient {
   id                  String           @id @default(uuid()) @db.Uuid
   personId            String           @unique @map("person_id") @db.Uuid
@@ -376,12 +383,13 @@ model Patient {
   clinicalRecords ClinicalRecord[]
   documents       Document[]
   activities      ActivityLog[]
+  admissions      Admission[]
 
   @@map("patient")
 }
 
 /// Vinculo in the domain model: someone related to a patient (mother,
-/// tutor…). For now only what the header needs: the emergency contact.
+/// tutor…): up to three emergency contacts, and the legal guardians.
 model PatientContact {
   id                 String   @id @default(uuid()) @db.Uuid
   patientId          String   @map("patient_id") @db.Uuid
@@ -389,6 +397,11 @@ model PatientContact {
   /// "madre", "tía", "tutor judicial"… Data, in Spanish.
   relationship       String
   isEmergencyContact Boolean  @default(false) @map("is_emergency_contact")
+  isLegalGuardian    Boolean  @default(false) @map("is_legal_guardian")
+  /// Order in the form: the patient header shows the first emergency contact.
+  position           Int      @default(0)
+  /// Soft delete (ADR-005): a newer admission brought other contacts.
+  active             Boolean  @default(true)
   createdAt          DateTime @default(now()) @map("created_at")
 
   patient Patient @relation(fields: [patientId], references: [id])
@@ -422,6 +435,8 @@ model ClinicalRecord {
   closures   ClinicalRecordClosure[]
   diagnoses  Diagnosis[]
   activities ActivityLog[]
+  /// The admission that opened it; null if it was opened without one (HU-57).
+  admission  Admission?
 
   @@index([therapistId])
   @@index([patientId])
@@ -628,6 +643,208 @@ model Document {
 
   @@index([patientId, uploadedAt])
   @@map("document")
+}
+
+// ── Admissions (HU-14, HU-15, HU-17 to HU-19) ─────────────────────────
+
+/// The forms the center uses (HU-14, criterion 1).
+enum AdmissionForm {
+  /// "Personas adultas".
+  ADULT
+  /// "Infantojuvenil".
+  CHILD
+}
+
+/// ModeloFicha in the domain model. A change of the questions is a new
+/// version, never an edit: every admission keeps the questions it was
+/// answered with (HU-64). The highest version is the one in force. Loaded
+/// with migrations, no screen.
+model FormTemplate {
+  id        String        @id @default(uuid()) @db.Uuid
+  form      AdmissionForm
+  version   Int
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  sections   FormSection[]
+  admissions Admission[]
+
+  @@unique([form, version])
+  @@map("form_template")
+}
+
+model FormSection {
+  id           String  @id @default(uuid()) @db.Uuid
+  templateId   String  @map("template_id") @db.Uuid
+  position     Int
+  title        String
+  /// Shorter, for the index of the form, if the title doesn't fit.
+  indexTitle   String? @map("index_title")
+  /// Has to be complete to assign a therapist (HU-14, criterion 8).
+  required     Boolean @default(false)
+  /// "Datos judiciales": only there when the person has a court case.
+  judicialOnly Boolean @default(false) @map("judicial_only")
+
+  template  FormTemplate   @relation(fields: [templateId], references: [id])
+  questions FormQuestion[]
+
+  @@unique([templateId, position])
+  @@map("form_section")
+}
+
+enum QuestionType {
+  SHORT_TEXT
+  LONG_TEXT
+  DATE
+  /// Answered "true" or "false".
+  YES_NO
+}
+
+/// Questions the code relies on: they fill the list, the patient and their
+/// contacts, or have rules of their own. The rest are only text to it.
+enum QuestionField {
+  FULL_NAME
+  PREFERRED_NAME
+  PRONOUNS
+  NATIONAL_ID
+  BIRTH_DATE
+  PHONE
+  EMAIL
+  HEALTH_INSURANCE
+  ADDRESS
+  CITY
+  JUDICIAL
+  REASON
+  CONTACT_NAME
+  CONTACT_RELATIONSHIP
+  CONTACT_PHONE
+  CONTACT_ADDRESS
+  GUARDIAN_NAME
+  GUARDIAN_RELATIONSHIP
+  GUARDIAN_PHONE
+}
+
+/// Questions answered once per person: "+ Agregar otro contacto".
+enum QuestionGroup {
+  EMERGENCY_CONTACT
+  LEGAL_GUARDIAN
+}
+
+/// Pregunta in the domain model.
+model FormQuestion {
+  id        String         @id @default(uuid()) @db.Uuid
+  sectionId String         @map("section_id") @db.Uuid
+  position  Int
+  label     String
+  /// Under the field ("Institución o profesional que la derivó, y por qué.").
+  help      String?
+  type      QuestionType
+  required  Boolean        @default(false)
+  field     QuestionField?
+  group     QuestionGroup?
+
+  section FormSection       @relation(fields: [sectionId], references: [id])
+  answers AdmissionAnswer[]
+
+  @@unique([sectionId, position])
+  @@map("form_question")
+}
+
+/// Ficha in the domain model: someone who asked for treatment. In progress
+/// until a therapist is assigned (`assignedAt`) or it's closed without
+/// starting (`closedAt`); never both (CHECK in the migration). The patient
+/// is created when assigning, not before.
+///
+/// From `fullName` to `ready` it's a summary of the answers, for the list:
+/// written with every save, and left as it was once assigned (HU-14,
+/// criterion 9.c). A partial unique index (in the migration) allows one
+/// admission in progress per DNI (HU-19, criterion 6).
+model Admission {
+  id                String          @id @default(uuid()) @db.Uuid
+  templateId        String          @map("template_id") @db.Uuid
+  admittedOn        DateTime        @map("admitted_on") @db.Date
+  modality          SessionModality
+  /// "A cargo de".
+  inChargeId        String          @map("in_charge_id") @db.Uuid
+  /// First and last name together, as in the ID document.
+  fullName          String          @map("full_name")
+  preferredName     String?         @map("preferred_name")
+  /// Both names without accents, lowercase (nameKey()), to search.
+  searchKey         String          @map("search_key")
+  /// Digits only, as in Person.
+  nationalId        String?         @map("national_id")
+  birthDate         DateTime?       @map("birth_date") @db.Date
+  judicial          Boolean         @default(false)
+  completedSections Int             @default(0) @map("completed_sections")
+  totalSections     Int             @default(0) @map("total_sections")
+  /// The required sections are complete: "Lista para asignar".
+  ready             Boolean         @default(false)
+  /// They chose "Usar sus datos" for this DNI: it's the person EDIN already
+  /// has. Back to false if the DNI changes (HU-62).
+  personConfirmed   Boolean         @default(false) @map("person_confirmed")
+  assignedAt        DateTime?       @map("assigned_at")
+  assignedById      String?         @map("assigned_by_id") @db.Uuid
+  patientId         String?         @map("patient_id") @db.Uuid
+  clinicalRecordId  String?         @unique @map("clinical_record_id") @db.Uuid
+  /// Current state, written with the row of `closures` that says why.
+  closedAt          DateTime?       @map("closed_at")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  template       FormTemplate       @relation(fields: [templateId], references: [id])
+  inCharge       User               @relation("InCharge", fields: [inChargeId], references: [id])
+  assignedBy     User?              @relation("AssignedBy", fields: [assignedById], references: [id])
+  patient        Patient?           @relation(fields: [patientId], references: [id])
+  clinicalRecord ClinicalRecord?    @relation(fields: [clinicalRecordId], references: [id])
+  answers        AdmissionAnswer[]
+  closures       AdmissionClosure[]
+
+  @@index([assignedAt])
+  @@index([closedAt])
+  @@index([nationalId])
+  @@index([patientId])
+  @@map("admission")
+}
+
+/// Respuesta in the domain model. Append-only (trigger in the migration): a
+/// change is a new row, and the latest one counts (HU-16, criterion 3). The
+/// "photo" of the admission is the latest ones up to `assignedAt`.
+model AdmissionAnswer {
+  id           String   @id @default(uuid()) @db.Uuid
+  admissionId  String   @map("admission_id") @db.Uuid
+  questionId   String   @map("question_id") @db.Uuid
+  /// Which contact, in a repeated group; 0 for the rest.
+  entry        Int      @default(0)
+  /// Null: they emptied it. Dates as "YYYY-MM-DD", yes/no as "true"/"false".
+  value        String?
+  answeredById String   @map("answered_by_id") @db.Uuid
+  answeredAt   DateTime @default(now()) @map("answered_at")
+
+  admission  Admission    @relation(fields: [admissionId], references: [id])
+  question   FormQuestion @relation(fields: [questionId], references: [id])
+  answeredBy User         @relation(fields: [answeredById], references: [id])
+
+  @@index([admissionId, answeredAt])
+  @@map("admission_answer")
+}
+
+/// Each time an admission was closed without starting (HU-18), and
+/// reactivated (HU-19). Same rules as ClinicalRecordClosure.
+model AdmissionClosure {
+  id              String    @id @default(uuid()) @db.Uuid
+  admissionId     String    @map("admission_id") @db.Uuid
+  /// Free text, up to 300 characters.
+  reason          String
+  closedById      String    @map("closed_by_id") @db.Uuid
+  closedAt        DateTime  @default(now()) @map("closed_at")
+  reactivatedById String?   @map("reactivated_by_id") @db.Uuid
+  reactivatedAt   DateTime? @map("reactivated_at")
+
+  admission     Admission @relation(fields: [admissionId], references: [id])
+  closedBy      User      @relation("AdmissionClosedBy", fields: [closedById], references: [id])
+  reactivatedBy User?     @relation("AdmissionReactivatedBy", fields: [reactivatedById], references: [id])
+
+  @@index([admissionId, closedAt])
+  @@map("admission_closure")
 }
 
 // ── Terms of use (HU-03) ────────────────────────────────────────────────

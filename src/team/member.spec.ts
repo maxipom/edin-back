@@ -101,6 +101,7 @@ function row(overrides: {
       phone: null,
       email: null,
       address: null,
+      city: null,
       createdAt: NOW,
       updatedAt: NOW,
     },
