@@ -1,0 +1,75 @@
+import { z } from 'zod';
+import { centerDay } from '../clinical-records/clinical-dates.js';
+import { AdmissionForm, SessionModality } from '../generated/prisma/enums.js';
+import { isFullName, oneLine } from './admission-form.js';
+
+export { fieldValidationPipe } from '../common/field-validation.pipe.js';
+export {
+  type CloseInput,
+  closeSchema,
+} from '../clinical-records/clinical-records.schemas.js';
+
+const cleanLine = z
+  .string({ error: 'REQUIRED' })
+  .transform((text) => oneLine(text.replaceAll('\u0000', '')));
+
+/** Body of POST /admissions (HU-14, criteria 1 and 2). */
+export const newAdmissionSchema = z.object({
+  form: z.enum(AdmissionForm, 'REQUIRED'),
+  judicial: z.boolean('INVALID'),
+  fullName: cleanLine.pipe(
+    z.string().refine(isFullName, 'REQUIRED').max(200, 'TOO_LONG'),
+  ),
+  admittedOn: z.iso
+    .date('INVALID')
+    .refine((day) => day >= '2000-01-01', 'INVALID')
+    .refine((day) => day <= centerDay(new Date()), 'FUTURE'),
+  modality: z.enum(SessionModality, 'REQUIRED'),
+  inChargeId: z.uuid('REQUIRED'),
+});
+export type NewAdmissionInput = z.infer<typeof newAdmissionSchema>;
+
+/** Body of POST /admissions/name-check. */
+export const nameCheckSchema = z.object({
+  fullName: cleanLine.pipe(z.string().max(200, 'TOO_LONG')),
+});
+export type NameCheckInput = z.infer<typeof nameCheckSchema>;
+
+export const ADMISSION_TABS = ['IN_PROGRESS', 'STARTED', 'CLOSED'] as const;
+export type AdmissionTab = (typeof ADMISSION_TABS)[number];
+
+/** Rows of "Ver más" (HU-15). */
+export const PAGE_SIZE = 20;
+
+/** Body of POST /admissions/search (HU-15, criterion 4). */
+export const searchSchema = z.object({
+  tab: z.enum(ADMISSION_TABS, 'INVALID'),
+  q: cleanLine.pipe(z.string().max(100, 'TOO_LONG')).default(''),
+  form: z.enum(['ADULT', 'CHILD', 'JUDICIAL'], 'INVALID').optional(),
+  inChargeId: z.uuid('INVALID').optional(),
+  limit: z.int('INVALID').min(1, 'INVALID').max(2000, 'INVALID').default(20),
+});
+export type SearchInput = z.infer<typeof searchSchema>;
+
+/** Body of PUT /admissions/:id/sections/:sectionId: only what changed. */
+export const saveSectionSchema = z.object({
+  answers: z
+    .array(
+      z.object({
+        questionId: z.uuid('INVALID'),
+        entry: z.int('INVALID').min(0, 'INVALID').max(9, 'INVALID'),
+        value: z.string('INVALID').nullable(),
+      }),
+    )
+    .max(200, 'INVALID'),
+  /** "Usar sus datos" (HU-62). */
+  useKnownPerson: z.boolean('INVALID').default(false),
+});
+export type SaveSectionInput = z.infer<typeof saveSectionSchema>;
+
+/** Body of POST /admissions/:id/assign (HU-17). */
+export const assignSchema = z.object({
+  areaId: z.uuid('REQUIRED'),
+  therapistId: z.uuid('REQUIRED'),
+});
+export type AssignInput = z.infer<typeof assignSchema>;
