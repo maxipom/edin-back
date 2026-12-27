@@ -15,22 +15,36 @@ datasource db {
 
 // ── People and access ───────────────────────────────────────────────────
 
-/// A person. For now only what login and the team need; the rest (national
-/// ID, address…) comes with the professional file.
+/// A person: team member, patient or one of a patient's contacts. Contact
+/// data is optional: a missing piece is just left out on screen (HU-22,
+/// criterion 2).
 model Person {
-  id            String   @id @default(uuid()) @db.Uuid
-  firstName     String   @map("first_name")
-  lastName      String   @map("last_name")
+  id            String    @id @default(uuid()) @db.Uuid
+  firstName     String    @map("first_name")
+  lastName      String    @map("last_name")
   /// Name they prefer to be called by; falls back to `firstName`.
-  preferredName String?  @map("preferred_name")
+  preferredName String?   @map("preferred_name")
   /// "Ella", "Él", "Elle"… Shown in "Mi perfil" (HU-51).
   pronouns      String?
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+  /// DNI, digits only ("30123456"); the front end adds the dots. Unique:
+  /// the same person is never loaded twice (HU-62).
+  nationalId    String?   @unique @map("national_id")
+  birthDate     DateTime? @map("birth_date") @db.Date
+  phone         String?
+  /// Contact email. Not the login one (that is User.email).
+  email         String?
+  /// Home address as written, in one line (HU-22, criterion 2).
+  address       String?
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
 
   user              User?
+  patient           Patient?
+  contactOf         PatientContact[]
   activities        ActivityLog[]
   invitationsIssued Invitation[]
+  signatures        Signature[]
+  documentsUploaded Document[]
 
   @@map("person")
 }
@@ -63,10 +77,13 @@ model User {
   /// "Acceso deshabilitado desde el [fecha]" (HU-06, HU-08). Null unless
   /// the status is DISABLED.
   disabledAt       DateTime?  @map("disabled_at")
+  /// National license number ("MN 12.345" shows "12.345"), as written.
+  /// Optional (HU-61); signatures copy it, so changing it doesn't touch them.
+  licenseNumber    String?    @map("license_number")
   createdAt        DateTime   @default(now()) @map("created_at")
   updatedAt        DateTime   @updatedAt @map("updated_at")
 
-  person           Person            @relation(fields: [personId], references: [id])
+  person           Person                  @relation(fields: [personId], references: [id])
   roles            UserRole[]
   areas            UserArea[]
   sessions         Session[]
@@ -74,6 +91,12 @@ model User {
   passwordResets   PasswordReset[]
   /// Terms of use and e-signature accepted (HU-03).
   termsAcceptances TermsAcceptance[]
+  /// Clinical records where this user is the treating therapist.
+  clinicalRecords  ClinicalRecord[]
+  evolutions       Evolution[]
+  diagnoses        Diagnosis[]
+  recordsClosed    ClinicalRecordClosure[] @relation("ClosedBy")
+  recordsReopened  ClinicalRecordClosure[] @relation("ReopenedBy")
 
   // "user" is a reserved word in PostgreSQL (`SELECT * FROM user` returns
   // the current DB user), so the table is called app_user.
@@ -122,21 +145,27 @@ model Role {
 /// from the screen: a new permission comes with the code that checks it.
 /// The database stores the code the API uses ("team.view").
 enum PermissionCode {
-  TEAM_VIEW               @map("team.view")
-  TEAM_MANAGE             @map("team.manage")
-  ROLES_MANAGE            @map("roles.manage")
-  RECORDS_TREAT           @map("records.treat")
-  RECORDS_VIEW_ALL        @map("records.view_all")
-  ADMISSIONS_REGISTER     @map("admissions.register")
-  PATIENTS_ASSIGN         @map("patients.assign")
-  PATIENTS_REGISTRY       @map("patients.registry")
-  RECORDS_COPY_REQUEST    @map("records.copy_request")
-  RECORDS_COPY_ISSUE      @map("records.copy_issue")
-  DOCUMENTS_OWN           @map("documents.own")
-  DOCUMENTS_FILES         @map("documents.files")
-  DOCUMENTS_INSTITUTIONAL @map("documents.institutional")
-  SUPERVISIONS_REGISTER   @map("supervisions.register")
-  DASHBOARD_VIEW          @map("dashboard.view")
+  TEAM_VIEW                    @map("team.view")
+  TEAM_MANAGE                  @map("team.manage")
+  ROLES_MANAGE                 @map("roles.manage")
+  RECORDS_TREAT                @map("records.treat")
+  RECORDS_VIEW_ALL             @map("records.view_all")
+  ADMISSIONS_REGISTER          @map("admissions.register")
+  PATIENTS_ASSIGN              @map("patients.assign")
+  PATIENTS_REGISTRY            @map("patients.registry")
+  /// Dirección over other people's records: open one in another area, give
+  /// and remove access, close and reopen, note on a closed one, fix the DNI.
+  RECORDS_MANAGE               @map("records.manage")
+  RECORDS_COPY_REQUEST         @map("records.copy_request")
+  RECORDS_COPY_ISSUE           @map("records.copy_issue")
+  DOCUMENTS_OWN                @map("documents.own")
+  DOCUMENTS_FILES              @map("documents.files")
+  /// Read the center's documents. Managing them is DOCUMENTS_INSTITUTIONAL.
+  DOCUMENTS_INSTITUTIONAL_VIEW @map("documents.institutional_view")
+  DOCUMENTS_INSTITUTIONAL      @map("documents.institutional")
+  SUPERVISIONS_REGISTER        @map("supervisions.register")
+  DASHBOARD_VIEW               @map("dashboard.view")
+  ACTIVITY_VIEW                @map("activity.view")
 }
 
 /// A permission a role has (RolXPermiso in the domain model). Unchecking
@@ -155,6 +184,8 @@ model RolePermission {
 enum DocumentSigner {
   MEMBER
   DIRECTION
+  /// The patient (or their legal guardian), e.g. the informed consent.
+  PATIENT
 }
 
 /// Professional documents go in each member's file (legajo); institutional
@@ -162,6 +193,8 @@ enum DocumentSigner {
 enum DocumentScope {
   PROFESSIONAL
   INSTITUTIONAL
+  /// Goes in a patient's folder (HU-22, criterion 6).
+  PATIENT
 }
 
 /// TipoDocumento in the domain model (HU-12). Types are data: the base ones
@@ -189,6 +222,7 @@ model DocumentType {
   updatedAt DateTime         @updatedAt @map("updated_at")
 
   requiredFor RoleDocumentType[]
+  documents   Document[]
 
   @@map("document_type")
 }
@@ -263,7 +297,9 @@ model Area {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  users UserArea[]
+  users           UserArea[]
+  clinicalRecords ClinicalRecord[]
+  documents       Document[]
 
   @@map("area")
 }
@@ -304,6 +340,272 @@ model Invitation {
   @@map("invitation")
 }
 
+// ── Patients and clinical records (HU-20, HU-22, HU-24) ────────────────
+
+/// How sessions take place.
+enum SessionModality {
+  IN_PERSON
+  VIRTUAL
+}
+
+/// Paciente in the domain model. Name, DNI and contact data live in its
+/// Person; the admission form (Ficha) comes with its own story.
+model Patient {
+  id                  String           @id @default(uuid()) @db.Uuid
+  personId            String           @unique @map("person_id") @db.Uuid
+  /// Usual modality, shown in the patient header (HU-22, criterion 2).
+  modality            SessionModality?
+  /// "OSDE"; null for patients without health insurance.
+  healthInsurance     String?          @map("health_insurance")
+  /// "210".
+  healthInsurancePlan String?          @map("health_insurance_plan")
+  createdAt           DateTime         @default(now()) @map("created_at")
+  updatedAt           DateTime         @updatedAt @map("updated_at")
+
+  person          Person           @relation(fields: [personId], references: [id])
+  contacts        PatientContact[]
+  clinicalRecords ClinicalRecord[]
+  documents       Document[]
+  activities      ActivityLog[]
+
+  @@map("patient")
+}
+
+/// Vinculo in the domain model: someone related to a patient (mother,
+/// tutor…). For now only what the header needs: the emergency contact.
+model PatientContact {
+  id                 String   @id @default(uuid()) @db.Uuid
+  patientId          String   @map("patient_id") @db.Uuid
+  personId           String   @map("person_id") @db.Uuid
+  /// "madre", "tía", "tutor judicial"… Data, in Spanish.
+  relationship       String
+  isEmergencyContact Boolean  @default(false) @map("is_emergency_contact")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  patient Patient @relation(fields: [patientId], references: [id])
+  person  Person  @relation(fields: [personId], references: [id])
+
+  @@index([patientId])
+  @@map("patient_contact")
+}
+
+/// HistoriaClinica in the domain model: one per patient, area and treating
+/// therapist. Open while `closedAt` is null; a closed one is read-only and
+/// is never deleted (ADR-005). A partial unique index (in the migration)
+/// allows only one open record per patient and area (HU-57, criterion 3).
+model ClinicalRecord {
+  id          String    @id @default(uuid()) @db.Uuid
+  patientId   String    @map("patient_id") @db.Uuid
+  /// Treating therapist.
+  therapistId String    @map("therapist_id") @db.Uuid
+  areaId      String    @map("area_id") @db.Uuid
+  openedAt    DateTime  @map("opened_at") @db.Date
+  /// Current state. Always written in the same transaction as the row of
+  /// `closures`, which keeps the reason and who did it.
+  closedAt    DateTime? @map("closed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  patient    Patient                 @relation(fields: [patientId], references: [id])
+  therapist  User                    @relation(fields: [therapistId], references: [id])
+  area       Area                    @relation(fields: [areaId], references: [id])
+  evolutions Evolution[]
+  closures   ClinicalRecordClosure[]
+  diagnoses  Diagnosis[]
+  activities ActivityLog[]
+
+  @@index([therapistId])
+  @@index([patientId])
+  @@map("clinical_record")
+}
+
+/// Each time a treatment was closed (HU-23, criterion 11), and reopened
+/// (HU-59). A record can be closed and reopened many times: rows are added,
+/// and the reason of an earlier one is never edited.
+model ClinicalRecordClosure {
+  id               String    @id @default(uuid()) @db.Uuid
+  clinicalRecordId String    @map("clinical_record_id") @db.Uuid
+  /// Free text, up to 300 characters.
+  reason           String
+  closedById       String    @map("closed_by_id") @db.Uuid
+  closedAt         DateTime  @default(now()) @map("closed_at")
+  reopenedById     String?   @map("reopened_by_id") @db.Uuid
+  reopenedAt       DateTime? @map("reopened_at")
+
+  clinicalRecord ClinicalRecord @relation(fields: [clinicalRecordId], references: [id])
+  closedBy       User           @relation("ClosedBy", fields: [closedById], references: [id])
+  reopenedBy     User?          @relation("ReopenedBy", fields: [reopenedById], references: [id])
+
+  @@index([clinicalRecordId, closedAt])
+  @@map("clinical_record_closure")
+}
+
+enum DiagnosisStatus {
+  /// "Presuntivo": still being evaluated.
+  PRESUMPTIVE
+  /// "Definitivo": confirmed by the process.
+  DEFINITIVE
+}
+
+/// A diagnosis of a clinical record (HU-60). The newest one is in force; to
+/// correct it another one is added, so the history stays (ADR-005). Not
+/// signed: it keeps who recorded it and their license at that moment.
+model Diagnosis {
+  id               String          @id @default(uuid()) @db.Uuid
+  clinicalRecordId String          @map("clinical_record_id") @db.Uuid
+  status           DiagnosisStatus
+  /// Free text, up to 300 characters.
+  text             String
+  recordedById     String          @map("recorded_by_id") @db.Uuid
+  licenseNumber    String?         @map("license_number")
+  recordedAt       DateTime        @default(now()) @map("recorded_at")
+
+  clinicalRecord ClinicalRecord @relation(fields: [clinicalRecordId], references: [id])
+  recordedBy     User           @relation(fields: [recordedById], references: [id])
+
+  @@index([clinicalRecordId, recordedAt])
+  @@map("diagnosis")
+}
+
+/// One session in a clinical record. Unsigned while `signatureId` is null
+/// (the author's draft); once signed it is never edited or deleted, only
+/// clarification notes are added (ADR-005, HU-24 criterion 9). A partial
+/// unique index (in the migration) allows one draft per clinical record.
+model Evolution {
+  id               String          @id @default(uuid()) @db.Uuid
+  clinicalRecordId String          @map("clinical_record_id") @db.Uuid
+  authorId         String          @map("author_id") @db.Uuid
+  sessionDate      DateTime        @map("session_date") @db.Date
+  modality         SessionModality
+  signatureId      String?         @unique @map("signature_id") @db.Uuid
+  /// The author discarded the draft (HU-25): soft delete, never shown again.
+  discardedAt      DateTime?       @map("discarded_at")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @updatedAt @map("updated_at")
+
+  clinicalRecord ClinicalRecord      @relation(fields: [clinicalRecordId], references: [id])
+  author         User                @relation(fields: [authorId], references: [id])
+  signature      Signature?          @relation(fields: [signatureId], references: [id])
+  sections       EvolutionSection[]
+  notes          ClarificationNote[]
+
+  @@index([clinicalRecordId, sessionDate])
+  @@map("evolution")
+}
+
+/// A section of an evolution ("Objetivos de la sesión", "Intervención"…).
+/// The title is copied from the record template when writing, so a later
+/// change to the template doesn't rewrite signed evolutions. One row per
+/// section, no JSON (ADR-002).
+model EvolutionSection {
+  id          String @id @default(uuid()) @db.Uuid
+  evolutionId String @map("evolution_id") @db.Uuid
+  position    Int
+  title       String
+  text        String
+
+  evolution Evolution @relation(fields: [evolutionId], references: [id])
+
+  @@unique([evolutionId, position])
+  @@map("evolution_section")
+}
+
+/// NotaAclaratoria: the only way to amend a signed evolution. Signed when
+/// added; never edited.
+model ClarificationNote {
+  id          String   @id @default(uuid()) @db.Uuid
+  evolutionId String   @map("evolution_id") @db.Uuid
+  text        String
+  signatureId String   @unique @map("signature_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  evolution Evolution @relation(fields: [evolutionId], references: [id])
+  signature Signature @relation(fields: [signatureId], references: [id])
+
+  @@index([evolutionId])
+  @@map("clarification_note")
+}
+
+/// How the signer proved who they are.
+enum SignatureMethod {
+  /// They typed their EDIN password for this signature.
+  PASSWORD
+  /// Their password was already verified in the same session (HU-26,
+  /// criterion 9): see `passwordVerifiedAt`.
+  SESSION
+  /// A code sent by email (patients and relatives).
+  EMAIL_CODE
+}
+
+/// Firma in the domain model. Append-only. Name, role and license are
+/// copied at signing time: a later change doesn't alter what was signed.
+model Signature {
+  id                 String          @id @default(uuid()) @db.Uuid
+  signerId           String          @map("signer_id") @db.Uuid
+  /// Legal name, without a professional title (HU-26, criterion 1).
+  signerName         String          @map("signer_name")
+  /// "Terapeuta", "Dirección"; null for patients and relatives.
+  signerRole         String?         @map("signer_role")
+  /// License number at signing time; null for non-professionals.
+  licenseNumber      String?         @map("license_number")
+  method             SignatureMethod
+  /// When the password was checked; null for EMAIL_CODE.
+  passwordVerifiedAt DateTime?       @map("password_verified_at")
+  signedAt           DateTime        @default(now()) @map("signed_at")
+  ip                 String?
+  userAgent          String?         @map("user_agent")
+  /// SHA-256 of the signed content, to detect any later change.
+  contentHash        String          @map("content_hash")
+  /// Set for document signatures: a document can need several signers.
+  documentId         String?         @map("document_id") @db.Uuid
+
+  signer            Person             @relation(fields: [signerId], references: [id])
+  document          Document?          @relation(fields: [documentId], references: [id])
+  evolution         Evolution?
+  clarificationNote ClarificationNote?
+
+  @@index([documentId])
+  @@map("signature")
+}
+
+/// Documento in the domain model. Only metadata and the hash: the file
+/// itself lives in S3-compatible storage (ADR-002, ADR-003). Never deleted:
+/// `active` (ADR-005).
+model Document {
+  id             String    @id @default(uuid()) @db.Uuid
+  /// Owner folder: a patient's (HU-22). Members' files come later.
+  patientId      String?   @map("patient_id") @db.Uuid
+  /// Area of a patient's document. Null: a general one, that every therapist
+  /// of the patient sees. With an area, only the therapist of that area and
+  /// Dirección do (HU-22, criterion 6): its title alone would tell the others
+  /// that the patient has another clinical record.
+  areaId         String?   @map("area_id") @db.Uuid
+  documentTypeId String    @map("document_type_id") @db.Uuid
+  /// Set by whoever uploads it ("Informe para juzgado").
+  title          String
+  fileName       String    @map("file_name")
+  mimeType       String    @map("mime_type")
+  sizeBytes      Int       @map("size_bytes")
+  /// SHA-256 of the file.
+  sha256         String
+  /// Object key in the storage bucket.
+  storageKey     String    @unique @map("storage_key")
+  uploadedById   String    @map("uploaded_by_id") @db.Uuid
+  uploadedAt     DateTime  @default(now()) @map("uploaded_at")
+  /// Set when every signer the type asks for has signed ("Firmado").
+  signedAt       DateTime? @map("signed_at")
+  active         Boolean   @default(true)
+
+  patient      Patient?     @relation(fields: [patientId], references: [id])
+  area         Area?        @relation(fields: [areaId], references: [id])
+  documentType DocumentType @relation(fields: [documentTypeId], references: [id])
+  uploadedBy   Person       @relation(fields: [uploadedById], references: [id])
+  signatures   Signature[]
+
+  @@index([patientId, uploadedAt])
+  @@map("document")
+}
+
 // ── Terms of use (HU-03) ────────────────────────────────────────────────
 
 /// A version of the terms of use and e-signature. The newest one (by
@@ -342,25 +644,36 @@ model TermsAcceptance {
 
 /// Activity log (ADR-004, HU-01 criterion 14). Append-only.
 model ActivityLog {
-  id         String   @id @default(uuid()) @db.Uuid
+  id               String   @id @default(uuid()) @db.Uuid
   /// Null when nobody was identified (e.g. an attempt with an unknown email).
-  actorId    String?  @map("actor_id") @db.Uuid
-  occurredAt DateTime @default(now()) @map("occurred_at")
+  actorId          String?  @map("actor_id") @db.Uuid
+  /// Roles they had at that moment ("Terapeuta, Admisión"), so the log reads
+  /// the same after a role change (HU-32). Filled for clinical events.
+  actorRole        String?  @map("actor_role")
+  occurredAt       DateTime @default(now()) @map("occurred_at")
   /// login, logout, login_failed, invitation_sent, invitation_resent…
-  action     String
-  entity     String
-  entityId   String?  @map("entity_id") @db.Uuid
+  action           String
+  entity           String
+  entityId         String?  @map("entity_id") @db.Uuid
+  /// Whose data it was about: "Registro de actividad" is read by patient and
+  /// by clinical record (HU-32).
+  patientId        String?  @map("patient_id") @db.Uuid
+  clinicalRecordId String?  @map("clinical_record_id") @db.Uuid
   /// success | denied
-  outcome    String
-  ip         String?
-  userAgent  String?  @map("user_agent")
+  outcome          String
+  ip               String?
+  userAgent        String?  @map("user_agent")
   /// Extra details as text (e.g. the rejection reason, or an unknown email
   /// masked as "ma***@gmail.com").
-  details    String?
+  details          String?
 
-  actor Person? @relation(fields: [actorId], references: [id])
+  actor          Person?         @relation(fields: [actorId], references: [id])
+  patient        Patient?        @relation(fields: [patientId], references: [id])
+  clinicalRecord ClinicalRecord? @relation(fields: [clinicalRecordId], references: [id])
 
   @@index([actorId, occurredAt])
+  @@index([patientId, occurredAt])
+  @@index([clinicalRecordId, occurredAt])
   @@map("activity_log")
 }
 

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
@@ -14,6 +14,11 @@ export interface ActivityEvent {
   action: string;
   entity: string;
   entityId?: string | undefined;
+  /** Clinical events: the actor's roles at that moment ("Terapeuta, Admisión"). */
+  actorRole?: string | undefined;
+  /** Clinical events: whose data it was about (HU-32 reads the log by them). */
+  patientId?: string | undefined;
+  clinicalRecordId?: string | undefined;
   /** failure: the action was attempted and did not complete (e.g. mail down). */
   outcome: 'success' | 'denied' | 'failure';
   details?: string | undefined;
@@ -22,10 +27,12 @@ export interface ActivityEvent {
 
 /**
  * Activity log (ADR-004). Append-only: rows are never updated or deleted.
- * Signatures and clinical record access will use it too.
+ * Never put clinical content (texts, diagnoses, reasons) in `details`.
  */
 @Injectable()
 export class ActivityLogService {
+  private readonly logger = new Logger(ActivityLogService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   /**
@@ -39,14 +46,34 @@ export class ActivityLogService {
     await db.activityLog.create({
       data: {
         actorId: event.actorId,
+        actorRole: event.actorRole ?? null,
         action: event.action,
         entity: event.entity,
         entityId: event.entityId ?? null,
+        patientId: event.patientId ?? null,
+        clinicalRecordId: event.clinicalRecordId ?? null,
         outcome: event.outcome,
         details: event.details ?? null,
         ip: event.origin.ip ?? null,
         userAgent: event.origin.userAgent ?? null,
       },
     });
+  }
+
+  /**
+   * For reads: if the log can't be written the person still gets their
+   * answer (Maxi's rule, 11/12/2026), and the failure is logged loudly, with
+   * ids only. Signatures and copies must not use this: they are saved
+   * together with their log row or not at all (27/12/2026).
+   */
+  async recordBestEffort(event: ActivityEvent): Promise<void> {
+    try {
+      await this.record(event);
+    } catch (err) {
+      const kind = err instanceof Error ? err.name : typeof err;
+      this.logger.error(
+        `Could not write ${event.action} (${event.outcome}) for ${event.entity} ${event.entityId ?? '-'} to the activity log (${kind})`,
+      );
+    }
   }
 }

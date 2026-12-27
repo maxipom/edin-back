@@ -24,13 +24,16 @@ export const PERMISSIONS = {
   ADMISSIONS_REGISTER: 'admissions.register',
   PATIENTS_ASSIGN: 'patients.assign',
   PATIENTS_REGISTRY: 'patients.registry',
+  RECORDS_MANAGE: 'records.manage',
   RECORDS_COPY_REQUEST: 'records.copy_request',
   RECORDS_COPY_ISSUE: 'records.copy_issue',
   DOCUMENTS_OWN: 'documents.own',
   DOCUMENTS_FILES: 'documents.files',
+  DOCUMENTS_INSTITUTIONAL_VIEW: 'documents.institutional_view',
   DOCUMENTS_INSTITUTIONAL: 'documents.institutional',
   SUPERVISIONS_REGISTER: 'supervisions.register',
   DASHBOARD_VIEW: 'dashboard.view',
+  ACTIVITY_VIEW: 'activity.view',
 } as const satisfies Record<PermissionCode, string>;
 
 /** What a user can do, e.g. "team.view". */
