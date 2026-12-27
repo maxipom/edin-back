@@ -36,8 +36,8 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - Quién ve qué: `clinical-access.ts`. `records.view_all` (Dirección) ve todo; `records.treat` solo las historias que tiene a cargo. El filtro va en la consulta, no después: lo que no se trae no se puede filtrar mal.
 - `Document.areaId` vacío = documento general del paciente. Al crear uno de un área, guardarla siempre: sin área lo ven todos sus terapeutas.
 - Estado de una historia: `clinical_record.closed_at`. Se escribe en la misma transacción que su fila en `clinical_record_closure` (motivo, quién, reapertura). El diagnóstico vigente es la última fila de `diagnosis`.
-- Reglas que cuida la base (índices parciales y triggers, solo en la migración): una historia abierta por paciente y área, un borrador por historia, y nada firmado se edita ni se borra.
-- Registro de actividad: las lecturas usan `recordBestEffort`; la firma y la copia usan `record(evento, tx)` en la misma transacción. Nunca guardar textos clínicos en `details`.
+- Reglas que cuida la base (índices parciales y triggers, solo en la migración): una historia abierta por paciente y área, un borrador por historia, nada firmado se edita, y ninguna fila de paciente, historia, evolución, sección o documento se borra (un borrador se descarta con `discarded_at`).
+- Registro de actividad: las lecturas usan `recordBestEffort` (también las que solo piden más evoluciones); la firma y la copia usan `record(evento, tx)` en la misma transacción. Nunca guardar textos clínicos en `details`.
 - Datos de prueba: `prisma/clinical-fixtures.ts` (seed y e2e).
 
 ## Comandos
