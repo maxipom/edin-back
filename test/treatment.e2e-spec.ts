@@ -108,4 +108,87 @@ describe('Tratamiento (e2e)', () => {
       expect(res.body).toMatchObject({ code: 'RECORD_CLOSED' });
     });
   });
+
+  const draftIn = (path: string) =>
+    therapist
+      .post(`${path}/drafts`, {
+        format: 'FREE_TEXT',
+        modality: 'IN_PERSON',
+        texts: ['Sin firmar'],
+      })
+      .expect(201);
+
+  describe('HU-23 · Cerrar tratamiento', () => {
+    it('the therapist closes on their own, with a reason (criteria 1 to 4 and 6)', async () => {
+      const record = await newRecord(prisma, ana.userId);
+      const path = `/clinical-records/${record.id}`;
+      const empty = await therapist
+        .post(`${path}/close`, { reason: '  ' })
+        .expect(400);
+      expect(empty.body).toMatchObject({ fields: { reason: 'REQUIRED' } });
+      await therapist
+        .post(`${path}/close`, { reason: ' Alta acordada ' })
+        .expect(204);
+      const page = await therapist.get(path).expect(200);
+      expect(page.body).toMatchObject({
+        closure: { reason: 'Alta acordada', closedByName: 'Ana Prueba' },
+        canClose: false,
+        canRecordDiagnosis: false,
+        canAddNote: false,
+        suggestedFormat: null,
+      });
+      expect((page.body as { closedAt: string }).closedAt).toBeTruthy();
+      const again = await therapist
+        .post(`${path}/close`, { reason: 'Otra vez' })
+        .expect(409);
+      expect(again.body).toMatchObject({ code: 'ALREADY_CLOSED' });
+      const logs = await prisma.activityLog.findMany({
+        where: {
+          clinicalRecordId: record.id,
+          action: 'clinical_record_closed',
+        },
+      });
+      expect(logs).toHaveLength(1);
+      expect(JSON.stringify(logs)).not.toContain('Alta');
+    });
+
+    it('an unsigned evolution stops the therapist, and only warns Dirección (criterion 5)', async () => {
+      const record = await newRecord(prisma, ana.userId);
+      const path = `/clinical-records/${record.id}`;
+      await draftIn(path);
+      const res = await therapist
+        .post(`${path}/close`, { reason: 'Alta' })
+        .expect(409);
+      expect(res.body).toMatchObject({ code: 'DRAFT_PENDING' });
+      const check = await director.get(`${path}/close-check`).expect(200);
+      expect(check.body).toEqual({ hasDraft: true });
+      await director.post(`${path}/close`, { reason: 'Alta' }).expect(204);
+      const page = await therapist.get(path).expect(200);
+      expect(page.body).toMatchObject({ draft: null });
+    });
+
+    it('closing while a draft is being saved: one of the two waits', async () => {
+      const record = await newRecord(prisma, ana.userId);
+      const path = `/clinical-records/${record.id}`;
+      const [closing, draft] = await Promise.all([
+        therapist.post(`${path}/close`, { reason: 'Alta' }),
+        therapist.post(`${path}/drafts`, {
+          format: 'FREE_TEXT',
+          modality: 'IN_PERSON',
+          texts: ['Algo'],
+        }),
+      ]);
+      expect([
+        [204, 409],
+        [409, 201],
+      ]).toContainEqual([closing.status, draft.status]);
+    });
+
+    it('nobody else closes it', async () => {
+      const record = await newRecord(prisma, ana.userId);
+      const path = `/clinical-records/${record.id}`;
+      await other.post(`${path}/close`, { reason: 'Alta' }).expect(403);
+      await other.get(`${path}/close-check`).expect(403);
+    });
+  });
 });

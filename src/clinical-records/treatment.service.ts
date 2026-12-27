@@ -3,10 +3,14 @@ import type { RequestOrigin } from '../activity-log/activity-log.service.js';
 import type { SessionUser } from '../auth/session-user.js';
 import type { DiagnosisStatus } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { canRead, treats } from './clinical-access.js';
+import { canRead, conflict, manages, treats } from './clinical-access.js';
 import { shownName } from './clinical-names.js';
-import type { DiagnosisInput } from './clinical-records.schemas.js';
-import { RecordAccessService, requireOpen } from './record-access.service.js';
+import type { CloseInput, DiagnosisInput } from './clinical-records.schemas.js';
+import {
+  RecordAccessService,
+  type RecordRow,
+  requireOpen,
+} from './record-access.service.js';
 
 /** A row of "Historial del diagnóstico" (HU-60, criterion 4). */
 export interface DiagnosisEntry {
@@ -19,7 +23,7 @@ export interface DiagnosisEntry {
   recordedAt: string;
 }
 
-/** The course of the treatment: diagnosis (HU-60). */
+/** The course of the treatment: diagnosis (HU-60) and closing (HU-23). */
 @Injectable()
 export class TreatmentService {
   constructor(
@@ -96,4 +100,76 @@ export class TreatmentService {
     );
     await this.access.log(record, attempt, 'success');
   }
+
+  /**
+   * Whether the treating therapist left an evolution without signing: the
+   * dialog warns Dirección before closing (HU-23, criterion 5). Asked only
+   * then, and only by who can close: no other screen tells (HU-24).
+   */
+  async closeCheck(
+    recordId: string,
+    user: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<{ hasDraft: boolean }> {
+    const attempt = { user, origin, action: 'clinical_record_closed' };
+    await this.access.authorize(recordId, attempt, (r) => maySteer(user, r));
+    const drafts = await this.prisma.evolution.count({
+      where: {
+        clinicalRecordId: recordId,
+        signatureId: null,
+        discardedAt: null,
+      },
+    });
+    return { hasDraft: drafts > 0 };
+  }
+
+  /**
+   * "Cerrar tratamiento" (HU-23): the treating therapist on their own, or
+   * Dirección. The therapist has to sign or discard their draft first; with
+   * Dirección it stays there, in case the record is reopened (criterion 5).
+   */
+  async close(
+    recordId: string,
+    { reason }: CloseInput,
+    user: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<void> {
+    const attempt = { user, origin, action: 'clinical_record_closed' };
+    const record = await this.access.change(
+      recordId,
+      attempt,
+      (r) => maySteer(user, r),
+      async (tx, r) => {
+        if (r.closedAt) throw conflict('ALREADY_CLOSED');
+        const ownDraft = await tx.evolution.count({
+          where: {
+            clinicalRecordId: recordId,
+            authorId: user.id,
+            signatureId: null,
+            discardedAt: null,
+          },
+        });
+        if (ownDraft > 0) throw conflict('DRAFT_PENDING');
+        const closedAt = new Date();
+        await tx.clinicalRecordClosure.create({
+          data: {
+            clinicalRecordId: recordId,
+            reason,
+            closedById: user.id,
+            closedAt,
+          },
+        });
+        await tx.clinicalRecord.update({
+          where: { id: recordId },
+          data: { closedAt },
+        });
+        return r;
+      },
+    );
+    await this.access.log(record, attempt, 'success');
+  }
 }
+
+/** Closes and reopens: the treating therapist or Dirección (HU-23, HU-59). */
+const maySteer = (user: SessionUser, record: RecordRow): boolean =>
+  treats(user, record) || manages(user);

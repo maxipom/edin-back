@@ -107,3 +107,7 @@ export const diagnosisSchema = z.object({
   text: shortText,
 });
 export type DiagnosisInput = z.infer<typeof diagnosisSchema>;
+
+/** Body of POST /clinical-records/:id/close (HU-23). */
+export const closeSchema = z.object({ reason: shortText });
+export type CloseInput = z.infer<typeof closeSchema>;

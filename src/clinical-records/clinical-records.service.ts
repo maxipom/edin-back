@@ -15,8 +15,9 @@ import type {
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   actorOf,
-  notFound,
   canRead,
+  manages,
+  notFound,
   recordDenial,
   treats,
 } from './clinical-access.js';
@@ -62,6 +63,13 @@ export interface EvolutionsPage {
   hasMore: boolean;
 }
 
+/** Why, who and when it was closed (HU-23, criterion 7). */
+export interface ClosureView {
+  reason: string;
+  closedByName: string;
+  closedAt: string;
+}
+
 /** GET /clinical-records/:id (HU-24). */
 export interface ClinicalRecordPage extends EvolutionsPage {
   id: string;
@@ -70,6 +78,8 @@ export interface ClinicalRecordPage extends EvolutionsPage {
   therapistName: string;
   openedAt: string;
   closedAt: string | null;
+  /** The closure in force; null while it's open. */
+  closure: ClosureView | null;
   /** Signed evolutions only. */
   evolutionCount: number;
   /** Years with signed evolutions, newest first: the "Período" options (criterion 4). */
@@ -99,6 +109,8 @@ export interface ClinicalRecordPage extends EvolutionsPage {
    * therapist while the record is open; once closed, only Dirección.
    */
   canAddNote: boolean;
+  /** "Más acciones › Cerrar tratamiento" (HU-23, criterion 1). */
+  canClose: boolean;
   /** "Registro de actividad" (HU-32). */
   canViewActivity: boolean;
 }
@@ -132,6 +144,18 @@ function toSignatureView(s: {
     signerName: s.signerName,
     licenseNumber: s.licenseNumber,
     signedAt: s.signedAt.toISOString(),
+  };
+}
+
+function toClosureView(c: {
+  reason: string;
+  closedAt: Date;
+  closedBy: { person: Parameters<typeof shownName>[0] };
+}): ClosureView {
+  return {
+    reason: c.reason,
+    closedByName: shownName(c.closedBy.person),
+    closedAt: c.closedAt.toISOString(),
   };
 }
 
@@ -191,6 +215,10 @@ export class ClinicalRecordsService {
           take: 1,
           select: { status: true, text: true },
         },
+        closures: {
+          orderBy: { closedAt: 'desc' },
+          include: { closedBy: { select: { person: true } } },
+        },
         _count: {
           select: {
             evolutions: { where: { signatureId: { not: null } } },
@@ -212,6 +240,7 @@ export class ClinicalRecordsService {
       writes ? this.drafts.current(r.id, user.id) : null,
       writes ? this.drafts.suggestedFormat(r.id, user.id) : null,
     ]);
+    const [lastClosure] = r.closures;
     const can = (p: SessionUser['permissions'][number]) =>
       user.permissions.includes(p);
     return {
@@ -225,6 +254,7 @@ export class ClinicalRecordsService {
       therapistName: shownName(r.therapist.person),
       openedAt: isoDay(r.openedAt),
       closedAt: r.closedAt ? centerDay(r.closedAt) : null,
+      closure: r.closedAt && lastClosure ? toClosureView(lastClosure) : null,
       evolutionCount: r._count.evolutions,
       evolutionYears,
       diagnosis: r.diagnoses[0] ?? null,
@@ -234,6 +264,7 @@ export class ClinicalRecordsService {
       draft,
       suggestedFormat,
       canAddNote: r.closedAt ? can(PERMISSIONS.RECORDS_MANAGE) : treating,
+      canClose: r.closedAt === null && (treating || manages(user)),
       canViewActivity: can(PERMISSIONS.ACTIVITY_VIEW),
       ...page,
     };

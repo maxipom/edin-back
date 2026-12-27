@@ -13,6 +13,8 @@ import { CurrentSession } from '../auth/decorators.js';
 import { originOf } from '../auth/request-origin.js';
 import type { ValidSession } from '../auth/sessions.service.js';
 import {
+  type CloseInput,
+  closeSchema,
   type DiagnosisInput,
   diagnosisSchema,
   fieldValidationPipe,
@@ -20,7 +22,7 @@ import {
 import { type DiagnosisEntry, TreatmentService } from './treatment.service.js';
 
 /**
- * The course of the treatment (HU-60). As in EvolutionsController, who may
+ * The course of the treatment (HU-60, HU-23). As in EvolutionsController, who may
  * depends on the record: 403 RECORD_FORBIDDEN.
  */
 @Controller('clinical-records/:id')
@@ -56,5 +58,28 @@ export class TreatmentController {
       session.user,
       originOf(req),
     );
+  }
+
+  /** GET …/close-check → { hasDraft }, for the warning in the dialog. */
+  @Get('close-check')
+  closeCheck(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<{ hasDraft: boolean }> {
+    return this.treatment.closeCheck(id, session.user, originOf(req));
+  }
+
+  /** POST …/close { reason } → 204. 409 DRAFT_PENDING | ALREADY_CLOSED. */
+  @Post('close')
+  @HttpCode(204)
+  close(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body({ schema: closeSchema, pipes: [fieldValidationPipe] })
+    body: CloseInput,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<void> {
+    return this.treatment.close(id, body, session.user, originOf(req));
   }
 }
