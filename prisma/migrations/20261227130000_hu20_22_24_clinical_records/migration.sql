@@ -340,9 +340,22 @@ CREATE TRIGGER clarification_note_immutable BEFORE UPDATE OR DELETE ON "clarific
   FOR EACH ROW EXECUTE FUNCTION forbid_clinical_change();
 CREATE TRIGGER diagnosis_immutable BEFORE UPDATE OR DELETE ON "diagnosis"
   FOR EACH ROW EXECUTE FUNCTION forbid_clinical_change();
-CREATE TRIGGER evolution_signed_immutable BEFORE UPDATE OR DELETE ON "evolution"
+CREATE TRIGGER evolution_signed_immutable BEFORE UPDATE ON "evolution"
   FOR EACH ROW WHEN (OLD."signature_id" IS NOT NULL)
   EXECUTE FUNCTION forbid_clinical_change();
+
+-- Nothing is physically deleted (ADR-005), drafts included: a draft is
+-- discarded with "discarded_at", a document with "active".
+CREATE TRIGGER patient_no_delete BEFORE DELETE ON "patient"
+  FOR EACH ROW EXECUTE FUNCTION forbid_clinical_change();
+CREATE TRIGGER clinical_record_no_delete BEFORE DELETE ON "clinical_record"
+  FOR EACH ROW EXECUTE FUNCTION forbid_clinical_change();
+CREATE TRIGGER evolution_no_delete BEFORE DELETE ON "evolution"
+  FOR EACH ROW EXECUTE FUNCTION forbid_clinical_change();
+CREATE TRIGGER evolution_section_no_delete BEFORE DELETE ON "evolution_section"
+  FOR EACH ROW EXECUTE FUNCTION forbid_clinical_change();
+CREATE TRIGGER document_no_delete BEFORE DELETE ON "document"
+  FOR EACH ROW EXECUTE FUNCTION forbid_clinical_change();
 
 -- A closure only changes once, to say who reopened the treatment and when.
 CREATE TRIGGER clinical_record_closure_no_delete BEFORE DELETE ON "clinical_record_closure"
@@ -356,8 +369,8 @@ CREATE TRIGGER clinical_record_closure_immutable BEFORE UPDATE ON "clinical_reco
   )
   EXECUTE FUNCTION forbid_clinical_change();
 
--- Sections can't be added to, changed in, moved to or removed from a signed
--- evolution. OLD is null on INSERT and NEW is null on DELETE.
+-- Sections can't be added to, changed in or moved to or from a signed
+-- evolution. OLD is null on INSERT.
 CREATE FUNCTION forbid_signed_section_change() RETURNS trigger AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM "evolution"
@@ -366,12 +379,12 @@ BEGIN
     RAISE EXCEPTION 'saved clinical content can''t be changed (evolution_section)'
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;
-  RETURN COALESCE(NEW, OLD);
+  RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER evolution_section_signed_immutable
-  BEFORE INSERT OR UPDATE OR DELETE ON "evolution_section"
+  BEFORE INSERT OR UPDATE ON "evolution_section"
   FOR EACH ROW EXECUTE FUNCTION forbid_signed_section_change();
 
 -- Permissions by role ("Matriz de permisos", 26/12/2026) ────────────────

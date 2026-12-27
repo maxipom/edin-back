@@ -9,6 +9,7 @@ import type {
 } from '../activity-log/activity-log.service.js';
 import { PERMISSIONS } from '../auth/permissions.js';
 import type { SessionUser } from '../auth/session-user.js';
+import type { Prisma } from '../generated/prisma/client.js';
 
 /**
  * Who sees clinical records (HU-22 criteria 5 and 8, HU-24 criterion 10):
@@ -51,6 +52,18 @@ export function treats(
 /** Dirección over other people's records (records.manage). */
 export function manages(user: SessionUser): boolean {
   return user.permissions.includes(PERMISSIONS.RECORDS_MANAGE);
+}
+
+/**
+ * The records the viewer may read, to put in the query itself: what isn't
+ * loaded can't leak. Null when they can't read any.
+ */
+export function readableRecords(
+  user: SessionUser,
+): Prisma.ClinicalRecordWhereInput | null {
+  const scope = recordScopeOf(user);
+  if (!scope) return null;
+  return scope === 'all' ? {} : { therapistId: user.id };
 }
 
 /** Who did it, for the activity log: the person and their roles right now. */

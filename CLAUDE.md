@@ -36,13 +36,13 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - Quién ve qué: `clinical-access.ts`. `records.view_all` (Dirección) ve todo; `records.treat` solo las historias que tiene a cargo. El filtro va en la consulta, no después: lo que no se trae no se puede filtrar mal.
 - `Document.areaId` vacío = documento general del paciente. Al crear uno de un área, guardarla siempre: sin área lo ven todos sus terapeutas.
 - Estado de una historia: `clinical_record.closed_at`. Se escribe en la misma transacción que su fila en `clinical_record_closure` (motivo, quién, reapertura). El diagnóstico vigente es la última fila de `diagnosis`.
-- Reglas que cuida la base (índices parciales y triggers, solo en la migración): una historia abierta por paciente y área, un borrador por historia, y nada firmado se edita ni se borra.
+- Reglas que cuida la base (índices parciales y triggers, solo en la migración): una historia abierta por paciente y área, un borrador por historia, nada firmado se edita, y ninguna fila de paciente, historia, evolución, sección o documento se borra (un borrador se descarta con `discarded_at`).
 - Todo lo que escribe en una historia pasa por `RecordAccessService.change()`: chequea permiso, toma la fila de la historia (`FOR UPDATE`) y vuelve a chequear adentro. Así cerrar, firmar y guardar el borrador se esperan entre sí.
 - Borradores (`drafts.service.ts`): cada guardado manda la `version` sobre la que se escribió; si ya cambió, 409 `DRAFT_CHANGED` y no se pisa nada. Solo su autor sabe que existe. Textos en Markdown.
 - Firma (`src/signatures/`): `verify()` va antes de la transacción (un intento fallido queda contado aunque no se firme nada) y `sign()` adentro. Se pide contraseña solo si la sesión entró con Google y todavía no la escribió (`session.password_verified_at`). Cinco errores pausan la firma, no la sesión.
 - No cambiar `evolutionHash` ni `noteHash` (`evolution-content.ts`): las firmas anteriores parecerían alteradas.
 - Conflictos: 409 con un código (`RECORD_CLOSED`, `DRAFT_PENDING`, `AREA_TAKEN`…); el texto lo pone el front.
-- Registro de actividad: las lecturas usan `recordBestEffort`; la firma y la copia usan `record(evento, tx)` en la misma transacción. Nunca guardar textos clínicos en `details`.
+- Registro de actividad: las lecturas usan `recordBestEffort` (también las que solo piden más evoluciones); la firma y la copia usan `record(evento, tx)` en la misma transacción. Nunca guardar textos clínicos en `details`.
 - Datos de prueba: `prisma/clinical-fixtures.ts` (seed y e2e).
 
 ## Comandos

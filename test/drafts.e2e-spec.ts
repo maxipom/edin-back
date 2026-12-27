@@ -187,7 +187,7 @@ describe('HU-25 · Cargar evolución (e2e)', () => {
 
   it('changes the template of an empty draft (criterion 2)', async () => {
     const { path, draft } = await newDraft();
-    await therapist
+    const changed = await therapist
       .patch(`${path}/drafts/${draft.id}`, {
         ...sheet(),
         format: 'FREE_TEXT',
@@ -195,6 +195,9 @@ describe('HU-25 · Cargar evolución (e2e)', () => {
         version: 1,
       })
       .expect(200);
+    // A new draft: the rows of the other template stay, discarded (ADR-005).
+    expect(changed.body).toMatchObject({ version: 1 });
+    expect((changed.body as SavedDraft).id).not.toBe(draft.id);
     const res = await therapist.get(`${path}/drafts/current`).expect(200);
     expect(res.body).toMatchObject({
       draft: { format: 'FREE_TEXT', texts: [''] },

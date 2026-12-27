@@ -15,10 +15,11 @@ import type {
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   actorOf,
-  canRead,
   manages,
   notFound,
-  recordDenial,
+  readableRecords,
+  recordForbidden,
+  recordScopeOf,
   treats,
 } from './clinical-access.js';
 import { centerDay, isoDay } from './clinical-dates.js';
@@ -199,6 +200,10 @@ function toEvolutionView(e: EvolutionRow): EvolutionView {
   };
 }
 
+/** What the activity log calls each way of reading a record. */
+type ReadAction =
+  'clinical_record_viewed' | 'clinical_record_evolutions_viewed';
+
 @Injectable()
 export class ClinicalRecordsService {
   constructor(
@@ -216,37 +221,37 @@ export class ClinicalRecordsService {
     user: SessionUser,
     origin: RequestOrigin,
   ): Promise<ClinicalRecordPage> {
-    const record = await this.prisma.clinicalRecord.findUnique({
-      where: { id },
-      include: {
-        patient: { select: { id: true, person: true } },
-        area: { select: { name: true } },
-        therapist: { select: { person: true } },
-        diagnoses: {
-          orderBy: { recordedAt: 'desc' },
-          take: 1,
-          select: { status: true, text: true },
-        },
-        closures: {
-          orderBy: { closedAt: 'desc' },
-          include: {
-            closedBy: { select: { person: true } },
-            reopenedBy: { select: { person: true } },
+    const readable = readableRecords(user);
+    const r =
+      readable &&
+      (await this.prisma.clinicalRecord.findFirst({
+        where: { id, ...readable },
+        include: {
+          patient: { select: { id: true, person: true } },
+          area: { select: { name: true } },
+          therapist: { select: { person: true } },
+          diagnoses: {
+            orderBy: { recordedAt: 'desc' },
+            take: 1,
+            select: { status: true, text: true },
+          },
+          closures: {
+            orderBy: { closedAt: 'desc' },
+            include: {
+              closedBy: { select: { person: true } },
+              reopenedBy: { select: { person: true } },
+            },
+          },
+          _count: {
+            select: {
+              evolutions: { where: { signatureId: { not: null } } },
+              diagnoses: true,
+            },
           },
         },
-        _count: {
-          select: {
-            evolutions: { where: { signatureId: { not: null } } },
-            diagnoses: true,
-          },
-        },
-      },
-    });
-    const allowed = canRead(user, record);
-    await this.logView(record, allowed, user, origin);
-    if (!allowed) throw recordDenial(user, record);
-    // canRead() is false without a record.
-    const r = record!;
+      }));
+    if (!r) throw await this.deny('clinical_record_viewed', id, user, origin);
+    await this.logRead('clinical_record_viewed', r, user, origin);
     const treating = treats(user, r);
     const writes = treating && r.closedAt === null;
     const [page, evolutionYears, draft, suggestedFormat] = await Promise.all([
@@ -301,8 +306,9 @@ export class ClinicalRecordsService {
 
   /**
    * Evolutions of a record already open: "Ver más evoluciones" (HU-24,
-   * criterion 7) and the "Período" filter (criterion 4). Only a denied try
-   * is logged: the opening was logged by open().
+   * criterion 7) and the "Período" filter (criterion 4). It has clinical
+   * texts and can be called without open(), so it's logged too, with an
+   * action of its own to tell it from an opening.
    */
   async evolutions(
     id: string,
@@ -311,14 +317,27 @@ export class ClinicalRecordsService {
     origin: RequestOrigin,
     now = new Date(),
   ): Promise<EvolutionsPage> {
-    const record = await this.prisma.clinicalRecord.findUnique({
-      where: { id },
-      select: { id: true, therapistId: true, patientId: true },
-    });
-    if (!canRead(user, record)) {
-      await this.logView(record, false, user, origin);
-      throw recordDenial(user, record);
+    const readable = readableRecords(user);
+    const record =
+      readable &&
+      (await this.prisma.clinicalRecord.findFirst({
+        where: { id, ...readable },
+        select: { id: true, patientId: true },
+      }));
+    if (!record) {
+      throw await this.deny(
+        'clinical_record_evolutions_viewed',
+        id,
+        user,
+        origin,
+      );
     }
+    await this.logRead(
+      'clinical_record_evolutions_viewed',
+      record,
+      user,
+      origin,
+    );
     if (query.after) {
       const cursor = await this.prisma.evolution.findFirst({
         where: {
@@ -333,20 +352,48 @@ export class ClinicalRecordsService {
     return this.evolutionsPage(id, query, now);
   }
 
-  private logView(
-    record: { id: string; patientId: string } | null,
-    allowed: boolean,
+  /**
+   * Logs a denied try and gives the error to throw. The answer is the same
+   * for a record of someone else and one that doesn't exist, unless the
+   * viewer can see every record anyway.
+   */
+  private async deny(
+    action: ReadAction,
+    id: string,
+    user: SessionUser,
+    origin: RequestOrigin,
+  ) {
+    // Only the ids, for the activity log.
+    const record = await this.prisma.clinicalRecord.findUnique({
+      where: { id },
+      select: { id: true, patientId: true },
+    });
+    await this.activityLog.recordBestEffort({
+      ...actorOf(user, origin),
+      action,
+      entity: 'clinical_record',
+      entityId: record?.id,
+      patientId: record?.patientId,
+      clinicalRecordId: record?.id,
+      outcome: 'denied',
+    });
+    return recordScopeOf(user) === 'all' ? notFound() : recordForbidden();
+  }
+
+  private logRead(
+    action: ReadAction,
+    record: { id: string; patientId: string },
     user: SessionUser,
     origin: RequestOrigin,
   ): Promise<void> {
     return this.activityLog.recordBestEffort({
       ...actorOf(user, origin),
-      action: 'clinical_record_viewed',
+      action,
       entity: 'clinical_record',
-      entityId: record?.id,
-      patientId: record?.patientId,
-      clinicalRecordId: record?.id,
-      outcome: allowed ? 'success' : 'denied',
+      entityId: record.id,
+      patientId: record.patientId,
+      clinicalRecordId: record.id,
+      outcome: 'success',
     });
   }
 

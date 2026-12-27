@@ -178,17 +178,15 @@ export class DraftsService {
         // Written in another tab in the meantime (criterion 13).
         throw conflict('DRAFT_CHANGED');
       }
-      const draft = await tx.evolution.create({
-        data: {
-          clinicalRecordId: recordId,
-          authorId: user.id,
-          format: input.format,
-          modality: input.modality,
-          sessionDate: new Date(input.sessionDate ?? centerDay(new Date())),
-          sections: { create: sectionRows(input) },
-        },
-      });
-      return toSaved(draft);
+      return toSaved(
+        await createRow(
+          tx,
+          recordId,
+          user,
+          input,
+          new Date(centerDay(new Date())),
+        ),
+      );
     });
   }
 
@@ -214,6 +212,18 @@ export class DraftsService {
         }
         throw conflict('DRAFT_CHANGED');
       }
+      // Another template has other sections, and rows are never deleted
+      // (ADR-005): the draft gives way to a new one, with its own id. The
+      // screen only allows it with the sheet empty.
+      if (draft.format !== input.format) {
+        await tx.evolution.update({
+          where: { id: draftId },
+          data: { discardedAt: new Date() },
+        });
+        return toSaved(
+          await createRow(tx, recordId, user, input, draft.sessionDate),
+        );
+      }
       const rows = sectionRows(input);
       for (const { position, title, text } of rows) {
         await tx.evolutionSection.upsert({
@@ -222,18 +232,9 @@ export class DraftsService {
           update: { title, text },
         });
       }
-      // Changing to a template with fewer sections, which the screen only
-      // allows with the sheet empty. A draft isn't part of the record yet,
-      // so this is an overwrite, not a deletion (ADR-005).
-      if (draft.sections.length > rows.length) {
-        await tx.evolutionSection.deleteMany({
-          where: { evolutionId: draftId, position: { gte: rows.length } },
-        });
-      }
       const saved = await tx.evolution.update({
         where: { id: draftId },
         data: {
-          format: input.format,
           modality: input.modality,
           ...(input.sessionDate
             ? { sessionDate: new Date(input.sessionDate) }
@@ -317,6 +318,28 @@ export class DraftsService {
       },
     );
   }
+}
+
+function createRow(
+  tx: Tx,
+  recordId: string,
+  user: SessionUser,
+  input: NewDraftInput,
+  /** When the sheet's date is empty or wrong. */
+  fallbackDate: Date,
+): Promise<Evolution> {
+  return tx.evolution.create({
+    data: {
+      clinicalRecordId: recordId,
+      authorId: user.id,
+      format: input.format,
+      modality: input.modality,
+      sessionDate: input.sessionDate
+        ? new Date(input.sessionDate)
+        : fallbackDate,
+      sections: { create: sectionRows(input) },
+    },
+  });
 }
 
 function sectionRows(input: { format: EvolutionFormat; texts: string[] }) {

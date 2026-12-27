@@ -630,24 +630,62 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
       await get(`/clinical-records/${luciaRecord}`, admissions).expect(403);
 
       const logs = await prisma.activityLog.findMany({
-        where: { action: 'clinical_record_viewed', entityId: luciaRecord },
+        where: {
+          action: {
+            in: ['clinical_record_viewed', 'clinical_record_evolutions_viewed'],
+          },
+          entityId: luciaRecord,
+        },
         orderBy: { occurredAt: 'desc' },
         take: 5,
         include: { actor: { select: { user: { select: { email: true } } } } },
       });
-      expect(logs.map((l) => [l.actor?.user?.email, l.outcome])).toEqual([
-        [ADMISSIONS, 'denied'],
-        [COORDINATOR, 'denied'],
-        [SECRETARY, 'denied'],
-        // Opening it and asking for its evolutions.
-        [OTHER_THERAPIST, 'denied'],
-        [OTHER_THERAPIST, 'denied'],
+      expect(
+        logs.map((l) => [l.actor?.user?.email, l.action, l.outcome]),
+      ).toEqual([
+        [ADMISSIONS, 'clinical_record_viewed', 'denied'],
+        [COORDINATOR, 'clinical_record_viewed', 'denied'],
+        [SECRETARY, 'clinical_record_viewed', 'denied'],
+        [OTHER_THERAPIST, 'clinical_record_evolutions_viewed', 'denied'],
+        [OTHER_THERAPIST, 'clinical_record_viewed', 'denied'],
       ]);
       expect(logs[0]).toMatchObject({
         patientId: lucia,
         clinicalRecordId: luciaRecord,
         actorRole: 'Admisión',
       });
+    });
+
+    it('only a signed evolution of the record works as "after"', async () => {
+      const draft = await prisma.evolution.findFirstOrThrow({
+        where: { clinicalRecordId: luciaRecord, signatureId: null },
+      });
+      const elsewhere = await prisma.evolution.findFirstOrThrow({
+        where: {
+          clinicalRecordId: { not: luciaRecord },
+          signatureId: { not: null },
+        },
+      });
+      for (const after of [draft.id, elsewhere.id]) {
+        await get(
+          `/clinical-records/${luciaRecord}/evolutions?after=${after}`,
+          therapist,
+        ).expect(404);
+      }
+    });
+
+    it('reading evolutions without opening the record is logged too', async () => {
+      const where = {
+        action: 'clinical_record_evolutions_viewed',
+        clinicalRecordId: luciaRecord,
+        outcome: 'success' as const,
+      };
+      const before = await prisma.activityLog.count({ where });
+      await get(
+        `/clinical-records/${luciaRecord}/evolutions`,
+        therapist,
+      ).expect(200);
+      expect(await prisma.activityLog.count({ where })).toBe(before + 1);
     });
 
     it('a signed evolution can’t be changed, not even from the database (criterion 9)', async () => {
@@ -674,6 +712,28 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
   });
 
   describe('rules kept by the database', () => {
+    it('nothing is physically deleted, drafts included (ADR-005)', async () => {
+      const draft = await prisma.evolution.findFirstOrThrow({
+        where: { clinicalRecordId: luciaRecord, signatureId: null },
+      });
+      const document = await prisma.document.findFirstOrThrow({
+        where: { patientId: lucia },
+      });
+      const blocked = /can.*t be changed/;
+      for (const [table, id] of [
+        ['evolution', draft.id],
+        ['document', document.id],
+        ['clinical_record', luciaRecord],
+        ['patient', lucia],
+      ] as const) {
+        await expect(
+          prisma.$executeRawUnsafe(
+            `DELETE FROM "${table}" WHERE "id" = '${id}'`,
+          ),
+        ).rejects.toThrow(blocked);
+      }
+    });
+
     it('one open record per patient and area (HU-57), closed ones apart', async () => {
       const again = (closed?: { on: string; reason: string }) =>
         createRecord(prisma, {
