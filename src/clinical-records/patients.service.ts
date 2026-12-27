@@ -93,6 +93,7 @@ export interface PatientPage {
   address: string | null;
   emergencyContact: {
     name: string;
+    /** Empty if the admission didn't have it. */
     relationship: string;
     phone: string | null;
   } | null;
@@ -266,8 +267,9 @@ export class PatientsService {
         include: {
           person: true,
           contacts: {
-            where: { isEmergencyContact: true },
-            orderBy: { createdAt: 'asc' },
+            // The first one of the form (HU-14, criterion 17).
+            where: { isEmergencyContact: true, active: true },
+            orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
             take: 1,
             include: { person: true },
           },
@@ -367,7 +369,7 @@ export class PatientsService {
       healthInsurancePlan: patient.healthInsurancePlan,
       phone: person.phone,
       email: person.email,
-      address: person.address,
+      address: [person.address, person.city].filter(Boolean).join(', ') || null,
       emergencyContact: contact
         ? {
             name: shownName(contact.person),

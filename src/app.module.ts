@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { validateEnv } from './config/env.js';
+import { AdmissionsModule } from './admissions/admissions.module.js';
 import { AreasModule } from './areas/areas.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ClinicalRecordsModule } from './clinical-records/clinical-records.module.js';
@@ -34,6 +35,7 @@ import { ThrottlingModule } from './throttling/throttling.module.js';
     PasswordResetModule,
     ProfileModule,
     ClinicalRecordsModule,
+    AdmissionsModule,
   ],
 })
 export class AppModule {}
