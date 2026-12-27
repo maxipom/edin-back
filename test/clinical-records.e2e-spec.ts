@@ -655,6 +655,24 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
       });
     });
 
+    it('only a signed evolution of the record works as "after"', async () => {
+      const draft = await prisma.evolution.findFirstOrThrow({
+        where: { clinicalRecordId: luciaRecord, signatureId: null },
+      });
+      const elsewhere = await prisma.evolution.findFirstOrThrow({
+        where: {
+          clinicalRecordId: { not: luciaRecord },
+          signatureId: { not: null },
+        },
+      });
+      for (const after of [draft.id, elsewhere.id]) {
+        await get(
+          `/clinical-records/${luciaRecord}/evolutions?after=${after}`,
+          therapist,
+        ).expect(404);
+      }
+    });
+
     it('reading evolutions without opening the record is logged too', async () => {
       const where = {
         action: 'clinical_record_evolutions_viewed',

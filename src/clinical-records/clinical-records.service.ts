@@ -231,6 +231,12 @@ export class ClinicalRecordsService {
         origin,
       );
     }
+    await this.logRead(
+      'clinical_record_evolutions_viewed',
+      record,
+      user,
+      origin,
+    );
     if (query.after) {
       const cursor = await this.prisma.evolution.findFirst({
         where: {
@@ -242,12 +248,6 @@ export class ClinicalRecordsService {
       });
       if (!cursor) throw notFound();
     }
-    await this.logRead(
-      'clinical_record_evolutions_viewed',
-      record,
-      user,
-      origin,
-    );
     return this.evolutionsPage(id, query, now);
   }
 
