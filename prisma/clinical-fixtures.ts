@@ -1,13 +1,17 @@
 /**
  * Builds patients, clinical records and signed evolutions directly in the
- * database. The screens that create them come with later stories (admission,
- * Registrar evolución, Firmar evolución); until then the development seed
- * and the e2e tests use these helpers. Never used by the app itself.
+ * database, for the development seed and the e2e tests. Admission, which
+ * creates patients and records, comes with later stories. Never used by the app itself.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { nameKey } from '../src/common/name-key.js';
+import {
+  evolutionHash,
+  noteHash,
+} from '../src/clinical-records/evolution-content.js';
 import type {
   DiagnosisStatus,
+  EvolutionFormat,
   PrismaClient,
   SessionModality,
 } from '../src/generated/prisma/client.js';
@@ -148,7 +152,7 @@ export interface Signer {
   licenseNumber: string | null;
 }
 
-function sign(db: Db, signer: Signer, content: string, signedAt: Date) {
+function sign(db: Db, signer: Signer, contentHash: string, signedAt: Date) {
   return db.signature.create({
     data: {
       signerId: signer.personId,
@@ -158,7 +162,7 @@ function sign(db: Db, signer: Signer, content: string, signedAt: Date) {
       method: 'PASSWORD',
       passwordVerifiedAt: signedAt,
       signedAt,
-      contentHash: sha256(content),
+      contentHash,
     },
   });
 }
@@ -168,6 +172,8 @@ export interface EvolutionInput {
   signer: Signer;
   sessionDate: string;
   modality: SessionModality;
+  /** Integrativo if left out. */
+  format?: EvolutionFormat;
   sections: [title: string, text: string][];
   /** Leave the evolution as a draft. */
   unsigned?: boolean;
@@ -176,12 +182,14 @@ export interface EvolutionInput {
 }
 
 /**
- * A draft with its sections, then signed (as Firmar evolución will do:
+ * A draft with its sections, then signed (as Firmar evolución does:
  * the sections can't change once the evolution has a signature).
  */
 export async function createEvolution(db: Db, e: EvolutionInput) {
+  const format = e.format ?? 'INTEGRATIVE';
   const evolution = await db.evolution.create({
     data: {
+      format,
       clinicalRecordId: e.clinicalRecordId,
       authorId: e.signer.userId,
       sessionDate: day(e.sessionDate),
@@ -201,7 +209,14 @@ export async function createEvolution(db: Db, e: EvolutionInput) {
   const signature = await sign(
     db,
     e.signer,
-    JSON.stringify(e.sections),
+    evolutionHash({
+      id: evolution.id,
+      clinicalRecordId: e.clinicalRecordId,
+      sessionDate: e.sessionDate,
+      modality: e.modality,
+      format,
+      sections: e.sections.map(([title, text]) => ({ title, text })),
+    }),
     signedAt,
   );
   await db.evolution.update({
@@ -212,9 +227,16 @@ export async function createEvolution(db: Db, e: EvolutionInput) {
   for (const text of e.notes ?? []) {
     const noteAt = new Date(signedAt.getTime() + minutes * 60_000);
     minutes += 20;
-    const noteSignature = await sign(db, e.signer, text, noteAt);
+    const id = randomUUID();
+    const noteSignature = await sign(
+      db,
+      e.signer,
+      noteHash({ id, evolutionId: evolution.id, text }),
+      noteAt,
+    );
     await db.clarificationNote.create({
       data: {
+        id,
         evolutionId: evolution.id,
         text,
         signatureId: noteSignature.id,

@@ -1,0 +1,66 @@
+import { z } from 'zod';
+import { EvolutionFormat, SessionModality } from '../generated/prisma/enums.js';
+import { centerDay } from './clinical-dates.js';
+import { EVOLUTION_SECTIONS } from './evolution-content.js';
+
+export { fieldValidationPipe } from '../common/field-validation.pipe.js';
+
+/**
+ * Longest evolution, all its sections together: some 25 pages. Keeps the
+ * request under the 100 KB that Express accepts.
+ */
+export const MAX_EVOLUTION_LENGTH = 50_000;
+
+/** PostgreSQL can't store the NUL character: pasted text may bring one. */
+const cleanText = z
+  .string({ error: 'INVALID' })
+  .transform((text) => text.replaceAll('\u0000', ''));
+
+/**
+ * A calendar day that isn't after today, in the center's time. Nor before
+ * 2000: a half-typed year ("0026") is a valid date for the browser.
+ */
+const sessionDate = z.iso
+  .date('INVALID')
+  .refine((day) => day >= '2000-01-01', 'INVALID')
+  .refine((day) => day <= centerDay(new Date()), 'FUTURE');
+
+const draftFields = {
+  format: z.enum(EvolutionFormat, 'INVALID'),
+  modality: z.enum(SessionModality, 'INVALID'),
+  /**
+   * Left out while the field is empty or wrong on screen: the texts are
+   * saved anyway and the date stays as it was (today in a new draft).
+   */
+  sessionDate: sessionDate.optional(),
+  /** Markdown of each section, in the order of the template. */
+  texts: z
+    .array(cleanText)
+    .refine(
+      (texts) =>
+        texts.reduce((n, t) => n + t.length, 0) <= MAX_EVOLUTION_LENGTH,
+      'TOO_LONG',
+    ),
+};
+
+const oneTextPerSection = (d: {
+  format: EvolutionFormat;
+  texts: string[];
+}): boolean => d.texts.length === EVOLUTION_SECTIONS[d.format].length;
+const sectionsIssue = { path: ['texts'], error: 'INVALID' };
+
+/** Body of POST /clinical-records/:id/drafts (HU-25). */
+export const newDraftSchema = z
+  .object(draftFields)
+  .refine(oneTextPerSection, sectionsIssue)
+  .refine((d) => d.texts.some((t) => t.trim() !== ''), {
+    path: ['texts'],
+    error: 'REQUIRED',
+  });
+export type NewDraftInput = z.infer<typeof newDraftSchema>;
+
+/** Body of PATCH …/drafts/:draftId: the whole sheet, over `version`. */
+export const saveDraftSchema = z
+  .object({ ...draftFields, version: z.int('INVALID').positive('INVALID') })
+  .refine(oneTextPerSection, sectionsIssue);
+export type SaveDraftInput = z.infer<typeof saveDraftSchema>;

@@ -84,6 +84,8 @@ function row(overrides: {
     status: overrides.status ?? 'ACTIVE',
     failedAttempts: 0,
     passwordLockedAt: null,
+    signingFailedAttempts: 0,
+    signingLockedAt: null,
     disabledAt: null,
     licenseNumber: null,
     createdAt: NOW,

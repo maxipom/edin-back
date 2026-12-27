@@ -58,6 +58,21 @@ function sessionTracker(req: RequestWithSession): string {
 }
 
 /**
+ * Saving a draft (HU-25): 60 per minute per signed-in person. It saves by
+ * itself while they write, and with the usual limit per IP the whole center
+ * writing at once, behind one IP, would run out.
+ */
+export const DraftSaveRateLimit = () =>
+  Throttle({
+    default: {
+      ttl: MINUTE,
+      limit: 60,
+      getTracker: (req: Record<string, unknown>) =>
+        sessionTracker(req as unknown as RequestWithSession),
+    },
+  });
+
+/**
  * First login (HU-03): 20 requests per minute per IP across its three
  * endpoints. They are public, and creating the password runs argon2 (slow on
  * purpose), so a script must not be able to fire hashes or database lookups

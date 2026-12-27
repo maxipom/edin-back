@@ -169,6 +169,7 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
         authorId: ana.userId,
         sessionDate: new Date(daysAgo(3)),
         modality: 'IN_PERSON',
+        format: 'INTEGRATIVE',
         discardedAt: new Date(),
       },
     });

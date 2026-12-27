@@ -22,6 +22,12 @@ const ACTIVITY_REFRESH_MS = 60_000;
 export interface ValidSession {
   sessionId: string;
   user: SessionUser;
+  /**
+   * When they typed their password in this session; null if they came in
+   * with Google and haven't yet. Signing asks for it only then (HU-26,
+   * criterion 9).
+   */
+  passwordVerifiedAt: Date | null;
 }
 
 /**
@@ -51,6 +57,7 @@ export class SessionsService {
   async open(
     userId: string,
     origin: RequestOrigin,
+    passwordVerified: boolean,
   ): Promise<{ token: string; sessionId: string }> {
     const token = randomBytes(32).toString('base64url');
     const session = await this.prisma.session.create({
@@ -59,6 +66,7 @@ export class SessionsService {
         tokenHash: hashToken(token),
         ip: origin.ip ?? null,
         userAgent: origin.userAgent ?? null,
+        passwordVerifiedAt: passwordVerified ? new Date() : null,
       },
     });
     return { token, sessionId: session.id };
@@ -73,7 +81,12 @@ export class SessionsService {
     method: 'email and password' | 'google' | 'first login',
     origin: RequestOrigin,
   ): Promise<string> {
-    const { token, sessionId } = await this.open(user.id, origin);
+    const { token, sessionId } = await this.open(
+      user.id,
+      origin,
+      // In the first login they have just created it (HU-03).
+      method !== 'google',
+    );
     await this.activityLog.record({
       actorId: user.personId,
       action: 'login',
@@ -120,6 +133,7 @@ export class SessionsService {
     return {
       sessionId: session.id,
       user: toSessionUser(session.user, terms?.id ?? null),
+      passwordVerifiedAt: session.passwordVerifiedAt,
     };
   }
 

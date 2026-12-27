@@ -1,4 +1,8 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import type {
   ActivityEvent,
   RequestOrigin,
@@ -20,6 +24,35 @@ export function recordScopeOf(user: SessionUser): RecordScope | null {
   return null;
 }
 
+/** The user may read this record (HU-24, criterion 10). */
+export function canRead(
+  user: SessionUser,
+  record: { therapistId: string } | null,
+): boolean {
+  const scope = recordScopeOf(user);
+  if (!record || !scope) return false;
+  return scope === 'all' || record.therapistId === user.id;
+}
+
+/**
+ * The user is the treating therapist: the only one who writes evolutions
+ * and diagnoses, also when they have other roles (HU-25, criterion 1).
+ */
+export function treats(
+  user: SessionUser,
+  record: { therapistId: string },
+): boolean {
+  return (
+    record.therapistId === user.id &&
+    user.permissions.includes(PERMISSIONS.RECORDS_TREAT)
+  );
+}
+
+/** Dirección over other people's records (records.manage). */
+export function manages(user: SessionUser): boolean {
+  return user.permissions.includes(PERMISSIONS.RECORDS_MANAGE);
+}
+
 /** Who did it, for the activity log: the person and their roles right now. */
 export function actorOf(
   user: SessionUser,
@@ -39,6 +72,22 @@ export const patientForbidden = () =>
 /** "No tenés acceso a esta historia clínica." */
 export const recordForbidden = () =>
   new ForbiddenException({ statusCode: 403, code: 'RECORD_FORBIDDEN' });
+
+/**
+ * Why a record can't be opened, or changed: the same answer for a record of
+ * someone else and one that doesn't exist, unless the viewer can see every
+ * record anyway.
+ */
+export const recordDenial = (user: SessionUser, record: object | null) =>
+  !record && recordScopeOf(user) === 'all' ? notFound() : recordForbidden();
+
+/**
+ * 409 with a code: the request is fine, but the record isn't as the person
+ * saw it (someone closed it, the draft changed…). The front end picks the
+ * text; `extra` brings what the text needs.
+ */
+export const conflict = (code: string, extra: Record<string, unknown> = {}) =>
+  new ConflictException({ statusCode: 409, code, ...extra });
 
 export const notFound = () =>
   new NotFoundException({ statusCode: 404, code: 'NOT_FOUND' });

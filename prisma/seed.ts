@@ -104,6 +104,8 @@ async function main() {
       passwordHash: u.status === 'INVITATION_PENDING' ? null : passwordHash,
       failedAttempts: 0,
       passwordLockedAt: null,
+      signingFailedAttempts: 0,
+      signingLockedAt: null,
     };
     const user = await prisma.user.upsert({
       where: { email: u.email },

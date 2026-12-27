@@ -8,6 +8,7 @@ import { shownFirstName } from '../common/person-name.js';
 import { PERMISSIONS } from '../auth/permissions.js';
 import type {
   DiagnosisStatus,
+  EvolutionFormat,
   Prisma,
   SessionModality,
 } from '../generated/prisma/client.js';
@@ -15,11 +16,13 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import {
   actorOf,
   notFound,
-  recordForbidden,
-  recordScopeOf,
+  canRead,
+  recordDenial,
+  treats,
 } from './clinical-access.js';
 import { centerDay, isoDay } from './clinical-dates.js';
 import { shownName } from './clinical-names.js';
+import { DraftsService } from './drafts.service.js';
 import { type EvolutionPeriod, periodRange } from './evolution-period.js';
 
 /** Evolutions per load (HU-24, criterion 7). */
@@ -74,6 +77,14 @@ export interface ClinicalRecordPage extends EvolutionsPage {
    * pacientes".
    */
   isTreatingTherapist: boolean;
+  /**
+   * The viewer's evolution without signing (HU-25, criterion 3). Only for
+   * the treating therapist: nobody else learns there is one (HU-24,
+   * criterion 4).
+   */
+  draft: { id: string; sessionDate: string } | null;
+  /** Format proposed for a new evolution; null if they can't write one. */
+  suggestedFormat: EvolutionFormat | null;
   /**
    * "+ Agregar nota aclaratoria" (HU-27, criteria 1 and 11): the treating
    * therapist while the record is open; once closed, only Dirección.
@@ -138,6 +149,7 @@ export class ClinicalRecordsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly activityLog: ActivityLogService,
+    private readonly drafts: DraftsService,
   ) {}
 
   /**
@@ -165,16 +177,19 @@ export class ClinicalRecordsService {
         },
       },
     });
-    const allowed = this.canRead(user, record);
+    const allowed = canRead(user, record);
     await this.logView(record, allowed, user, origin);
-    if (!allowed) throw this.denial(user, record);
+    if (!allowed) throw recordDenial(user, record);
     // canRead() is false without a record.
     const r = record!;
-    const [page, evolutionYears] = await Promise.all([
+    const treating = treats(user, r);
+    const writes = treating && r.closedAt === null;
+    const [page, evolutionYears, draft, suggestedFormat] = await Promise.all([
       this.evolutionsPage(r.id, {}),
       this.evolutionYears(r.id),
+      writes ? this.drafts.current(r.id, user.id) : null,
+      writes ? this.drafts.suggestedFormat(r.id, user.id) : null,
     ]);
-    const treating = r.therapistId === user.id;
     const can = (p: SessionUser['permissions'][number]) =>
       user.permissions.includes(p);
     return {
@@ -192,6 +207,8 @@ export class ClinicalRecordsService {
       evolutionYears,
       diagnosis: r.diagnoses[0] ?? null,
       isTreatingTherapist: treating,
+      draft,
+      suggestedFormat,
       canAddNote: r.closedAt ? can(PERMISSIONS.RECORDS_MANAGE) : treating,
       canViewActivity: can(PERMISSIONS.ACTIVITY_VIEW),
       ...page,
@@ -214,9 +231,9 @@ export class ClinicalRecordsService {
       where: { id },
       select: { id: true, therapistId: true, patientId: true },
     });
-    if (!this.canRead(user, record)) {
+    if (!canRead(user, record)) {
       await this.logView(record, false, user, origin);
-      throw this.denial(user, record);
+      throw recordDenial(user, record);
     }
     if (query.after) {
       const cursor = await this.prisma.evolution.findFirst({
@@ -230,25 +247,6 @@ export class ClinicalRecordsService {
       if (!cursor) throw notFound();
     }
     return this.evolutionsPage(id, query, now);
-  }
-
-  private canRead(
-    user: SessionUser,
-    record: { therapistId: string } | null,
-  ): boolean {
-    const scope = recordScopeOf(user);
-    if (!record || !scope) return false;
-    return scope === 'all' || record.therapistId === user.id;
-  }
-
-  /**
-   * Same answer for a record of someone else and one that doesn't exist,
-   * unless the viewer can see every record anyway.
-   */
-  private denial(user: SessionUser, record: object | null) {
-    return !record && recordScopeOf(user) === 'all'
-      ? notFound()
-      : recordForbidden();
   }
 
   private logView(

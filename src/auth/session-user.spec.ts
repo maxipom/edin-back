@@ -9,6 +9,8 @@ const base = {
   status: 'ACTIVE' as const,
   failedAttempts: 0,
   passwordLockedAt: null,
+  signingFailedAttempts: 0,
+  signingLockedAt: null,
   disabledAt: null,
   licenseNumber: null,
   createdAt: new Date(),
