@@ -31,13 +31,22 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - Tests con Vitest (`vi.fn()`, no `jest.fn()`): unitarios al lado del código (`*.spec.ts`), e2e en `test/` (`*.e2e-spec.ts`, necesitan Postgres levantado). Los e2e usan su propia base (`<base>_test`, la crea y migra `test/global-setup.ts`): nunca correrlos contra la de desarrollo.
 - Lint con oxlint, formato con Prettier (comillas simples, trailing commas).
 
+## Historias clínicas (`src/clinical-records/`)
+
+- Quién ve qué: `clinical-access.ts`. `records.view_all` (Dirección) ve todo; `records.treat` solo las historias que tiene a cargo. El filtro va en la consulta, no después: lo que no se trae no se puede filtrar mal.
+- `Document.areaId` vacío = documento general del paciente. Al crear uno de un área, guardarla siempre: sin área lo ven todos sus terapeutas.
+- Estado de una historia: `clinical_record.closed_at`. Se escribe en la misma transacción que su fila en `clinical_record_closure` (motivo, quién, reapertura). El diagnóstico vigente es la última fila de `diagnosis`.
+- Reglas que cuida la base (índices parciales y triggers, solo en la migración): una historia abierta por paciente y área, un borrador por historia, y nada firmado se edita ni se borra.
+- Registro de actividad: las lecturas usan `recordBestEffort`; la firma y la copia usan `record(evento, tx)` en la misma transacción. Nunca guardar textos clínicos en `details`.
+- Datos de prueba: `prisma/clinical-fixtures.ts` (seed y e2e).
+
 ## Comandos
 
 - `npm run db:up` → Postgres local (docker-compose).
 - `npm run start:dev` → back en http://localhost:3000; `GET /health` chequea la base.
 - `npm test`, `npm run test:e2e`, `npm run lint`, `npm run typecheck`.
 - `npm run db:migrate` → nueva migración tras cambiar `prisma/schema.prisma`.
-- `npm run db:seed` → usuarios de prueba (`prisma/seed.ts`); también destraba los bloqueados.
+- `npm run db:seed` → usuarios, pacientes e historias de prueba (`prisma/seed.ts`); también destraba los bloqueados.
 
 ## Documentación de Nest y Prisma
 
