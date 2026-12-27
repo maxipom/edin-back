@@ -29,6 +29,11 @@ const section = (
 ): Section => ({
   id: randomUUID(),
   templateId: 't',
+  admissionId: null,
+  createdById: null,
+  createdAt: new Date(0),
+  removedAt: null,
+  removedById: null,
   position: 1,
   title: 'Section',
   indexTitle: null,

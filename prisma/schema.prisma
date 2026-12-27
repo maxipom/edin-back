@@ -109,6 +109,12 @@ model User {
   admissionAnswers      AdmissionAnswer[]
   admissionsClosed      AdmissionClosure[]      @relation("AdmissionClosedBy")
   admissionsReactivated AdmissionClosure[]      @relation("AdmissionReactivatedBy")
+  sectionsAdded         FormSection[]           @relation("SectionAddedBy")
+  sectionsRemoved       FormSection[]           @relation("SectionRemovedBy")
+  /// Records of others this therapist can or could read (HU-30).
+  recordAccesses        RecordAccess[]          @relation("AccessReader")
+  accessesGranted       RecordAccess[]          @relation("AccessGrantedBy")
+  accessesEnded         RecordAccess[]          @relation("AccessEndedBy")
 
   // "user" is a reserved word in PostgreSQL (`SELECT * FROM user` returns
   // the current DB user), so the table is called app_user.
@@ -435,6 +441,7 @@ model ClinicalRecord {
   closures   ClinicalRecordClosure[]
   diagnoses  Diagnosis[]
   activities ActivityLog[]
+  accesses   RecordAccess[]
   /// The admission that opened it; null if it was opened without one (HU-57).
   admission  Admission?
 
@@ -462,6 +469,46 @@ model ClinicalRecordClosure {
 
   @@index([clinicalRecordId, closedAt])
   @@map("clinical_record_closure")
+}
+
+enum RecordAccessEnd {
+  /// "Quitar acceso".
+  REVOKED
+  /// The month passed. Written when it's given again; until then `expiresOn`
+  /// says it.
+  EXPIRED
+  /// The reader has no open record of that patient anymore.
+  TREATMENT_CLOSED
+  /// The reader's account was disabled.
+  USER_DISABLED
+}
+
+/// Dirección lets a therapist read a clinical record of their patient that
+/// isn't theirs (HU-30): only read, for a month. In force while `endedAt` is
+/// null and `expiresOn` hasn't passed. Never deleted: giving it again is a
+/// new row. A partial unique index (in the migration) allows one without
+/// ending per record and reader.
+model RecordAccess {
+  id               String           @id @default(uuid()) @db.Uuid
+  clinicalRecordId String           @map("clinical_record_id") @db.Uuid
+  readerId         String           @map("reader_id") @db.Uuid
+  grantedById      String           @map("granted_by_id") @db.Uuid
+  grantedAt        DateTime         @default(now()) @map("granted_at")
+  /// Last day they can read it, in the center's time.
+  expiresOn        DateTime         @map("expires_on") @db.Date
+  endedAt          DateTime?        @map("ended_at")
+  endReason        RecordAccessEnd? @map("end_reason")
+  /// Who removed it, closed the treatment or disabled the reader.
+  endedById        String?          @map("ended_by_id") @db.Uuid
+
+  clinicalRecord ClinicalRecord @relation(fields: [clinicalRecordId], references: [id])
+  reader         User           @relation("AccessReader", fields: [readerId], references: [id])
+  grantedBy      User           @relation("AccessGrantedBy", fields: [grantedById], references: [id])
+  endedBy        User?          @relation("AccessEndedBy", fields: [endedById], references: [id])
+
+  @@index([clinicalRecordId])
+  @@index([readerId])
+  @@map("record_access")
 }
 
 enum DiagnosisStatus {
@@ -672,22 +719,37 @@ model FormTemplate {
   @@map("form_template")
 }
 
+/// Part of a template or, with `admissionId`, added only to the form of one
+/// person (HU-16): one of the two, never both (CHECK in the migration). An
+/// added one is optional and its questions have no `field` nor `group`.
 model FormSection {
-  id           String  @id @default(uuid()) @db.Uuid
-  templateId   String  @map("template_id") @db.Uuid
+  id           String    @id @default(uuid()) @db.Uuid
+  templateId   String?   @map("template_id") @db.Uuid
+  admissionId  String?   @map("admission_id") @db.Uuid
   position     Int
   title        String
   /// Shorter, for the index of the form, if the title doesn't fit.
-  indexTitle   String? @map("index_title")
+  indexTitle   String?   @map("index_title")
   /// Has to be complete to assign a therapist (HU-14, criterion 8).
-  required     Boolean @default(false)
+  required     Boolean   @default(false)
   /// "Datos judiciales": only there when the person has a court case.
-  judicialOnly Boolean @default(false) @map("judicial_only")
+  judicialOnly Boolean   @default(false) @map("judicial_only")
+  /// Who added it. Added after a therapist was assigned, only they and
+  /// Dirección see it (HU-16, criterion 6). Null in a template.
+  createdById  String?   @map("created_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at")
+  /// "Quitar sección", only while blank: soft delete (ADR-005).
+  removedAt    DateTime? @map("removed_at")
+  removedById  String?   @map("removed_by_id") @db.Uuid
 
-  template  FormTemplate   @relation(fields: [templateId], references: [id])
+  template  FormTemplate?  @relation(fields: [templateId], references: [id])
+  admission Admission?     @relation(fields: [admissionId], references: [id])
+  createdBy User?          @relation("SectionAddedBy", fields: [createdById], references: [id])
+  removedBy User?          @relation("SectionRemovedBy", fields: [removedById], references: [id])
   questions FormQuestion[]
 
   @@unique([templateId, position])
+  @@unique([admissionId, position])
   @@map("form_section")
 }
 
@@ -797,6 +859,8 @@ model Admission {
   clinicalRecord ClinicalRecord?    @relation(fields: [clinicalRecordId], references: [id])
   answers        AdmissionAnswer[]
   closures       AdmissionClosure[]
+  /// Added only to this form (HU-16).
+  addedSections  FormSection[]
 
   @@index([assignedAt])
   @@index([closedAt])
