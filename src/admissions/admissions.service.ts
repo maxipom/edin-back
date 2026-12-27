@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import type { RequestOrigin } from '../activity-log/activity-log.service.js';
 import { PERMISSIONS } from '../auth/permissions.js';
 import type { SessionUser } from '../auth/session-user.js';
@@ -11,9 +11,6 @@ import { centerDay, isoDay } from '../clinical-records/clinical-dates.js';
 import { shownName } from '../clinical-records/clinical-names.js';
 import type {
   AdmissionForm,
-  QuestionField,
-  QuestionGroup,
-  QuestionType,
   SessionModality,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -21,6 +18,7 @@ import {
   AdmissionAccessService,
   type FullAdmission,
   requireInProgress,
+  type Tx,
 } from './admission-access.service.js';
 import {
   admissionAge,
@@ -28,47 +26,31 @@ import {
   type AnswerValue,
   Answers,
   FORM_SECTIONS,
-  MAX_ENTRIES,
   type Question,
   questionOf,
-  readValue,
-  type Section,
-  type SectionStatus,
   shownSections,
-  statusOf,
   summaryOf,
 } from './admission-form.js';
 import type {
   NewAdmissionInput,
+  NewSectionInput,
   SaveSectionInput,
 } from './admissions.schemas.js';
+import {
+  addSection,
+  invalid,
+  readSection,
+  removeSection,
+  type SectionItem,
+  sectionItem,
+  sectionsOf,
+} from './form-sections.js';
 import {
   type Duplicate,
   fillBlanks,
   findDuplicate,
   findKnownPerson,
 } from './known-person.js';
-
-export interface QuestionItem {
-  id: string;
-  label: string;
-  help: string | null;
-  type: QuestionType;
-  required: boolean;
-  field: QuestionField | null;
-  group: QuestionGroup | null;
-}
-
-export interface SectionItem {
-  id: string;
-  title: string;
-  indexTitle: string;
-  required: boolean;
-  status: SectionStatus;
-  questions: QuestionItem[];
-  /** Only the ones with a value. */
-  answers: { questionId: string; entry: number; value: string }[];
-}
 
 export interface ClosureItem {
   id: string;
@@ -188,7 +170,7 @@ export class AdmissionsService {
   ): Promise<SavedSection> {
     const result = await this.access.change(id, async (tx, admission) => {
       requireInProgress(admission);
-      const { sections } = admission.template;
+      const sections = sectionsOf(admission);
       const section = sections.find((s) => s.id === sectionId);
       if (!section) throw notFound();
       const answers = await this.access.answers(admission, tx);
@@ -261,6 +243,71 @@ export class AdmissionsService {
     };
   }
 
+  /** "+ Agregar sección" (HU-16), while the admission is in progress. */
+  async addSection(
+    id: string,
+    input: NewSectionInput,
+    user: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<AdmissionPage> {
+    await this.access.change(id, async (tx, admission) => {
+      requireInProgress(admission);
+      await addSection(tx, admission, sectionsOf(admission), input, user.id);
+      await this.summarize(tx, id);
+    });
+    return this.changed(
+      id,
+      user,
+      origin,
+      'admission_section_added',
+      input.title,
+    );
+  }
+
+  /** "Quitar sección" (HU-16), while the admission is in progress. */
+  async removeSection(
+    id: string,
+    sectionId: string,
+    user: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<AdmissionPage> {
+    const { title } = await this.access.change(id, async (tx, admission) => {
+      requireInProgress(admission);
+      const removed = await removeSection(
+        tx,
+        sectionsOf(admission),
+        sectionId,
+        await this.access.answers(admission, tx),
+        user.id,
+      );
+      await this.summarize(tx, id);
+      return removed;
+    });
+    return this.changed(id, user, origin, 'admission_section_removed', title);
+  }
+
+  /** The count of sections in the list, after adding or removing one. */
+  private async summarize(tx: Tx, id: string): Promise<void> {
+    const admission = await this.access.find(id, tx);
+    const answers = await this.access.answers(admission, tx);
+    await tx.admission.update({
+      where: { id },
+      data: summaryOf(sectionsOf(admission), answers),
+    });
+  }
+
+  private async changed(
+    id: string,
+    user: SessionUser,
+    origin: RequestOrigin,
+    action: string,
+    title: string,
+  ): Promise<AdmissionPage> {
+    const admission = await this.access.find(id);
+    await this.access.log(admission, user, origin, action, title);
+    return this.pageOf(admission, user);
+  }
+
   private async pageOf(
     admission: FullAdmission,
     user: SessionUser,
@@ -282,6 +329,7 @@ export class AdmissionsService {
           })
         : null,
     ]);
+    const inProgress = !admission.assignedAt && !admission.closedAt;
     return {
       id: admission.id,
       name: admissionName(admission),
@@ -299,10 +347,9 @@ export class AdmissionsService {
       completedSections: admission.completedSections,
       totalSections: admission.totalSections,
       canAssign: user.permissions.includes(PERMISSIONS.PATIENTS_ASSIGN),
-      sections: shownSections(
-        admission.template.sections,
-        admission.judicial,
-      ).map((s) => sectionItem(s, answers)),
+      sections: shownSections(sectionsOf(admission), admission.judicial).map(
+        (s) => sectionItem(s, answers, { edit: inProgress }),
+      ),
       closures: admission.closures.map((c) => ({
         id: c.id,
         reason: c.reason,
@@ -345,65 +392,7 @@ export const REGISTERS_ADMISSIONS = {
   },
 };
 
-const invalid = (fields: Record<string, string>) =>
-  new BadRequestException({ statusCode: 400, code: 'VALIDATION', fields });
-
 function required(question: Question | undefined): Question {
   if (!question) throw new Error('The form lacks a question EDIN relies on');
   return question;
-}
-
-/**
- * The values as they're stored. 400 if one can't be, with the code of each:
- * { fields: { "<questionId>:<entry>": "INVALID" } }.
- */
-function readSection(section: Section, input: SaveSectionInput): AnswerValue[] {
-  const problems: Record<string, string> = {};
-  const values = new Map<string, AnswerValue>();
-  for (const { questionId, entry, value: raw } of input.answers) {
-    const key = Answers.key(questionId, entry);
-    const question = section.questions.find((q) => q.id === questionId);
-    const entries = question?.group ? MAX_ENTRIES[question.group] : 1;
-    if (!question || entry >= entries) {
-      problems[key] = 'INVALID';
-      continue;
-    }
-    const { value, problem } = readValue(question, raw);
-    if (problem) problems[key] = problem;
-    values.set(key, { questionId, entry, value });
-  }
-  if (Object.keys(problems).length > 0) throw invalid(problems);
-  return [...values.values()];
-}
-
-function sectionItem(section: Section, answers: Answers): SectionItem {
-  return {
-    id: section.id,
-    title: section.title,
-    indexTitle: section.indexTitle ?? section.title,
-    required: section.required,
-    status: statusOf(section, answers),
-    questions: section.questions.map((q) => ({
-      id: q.id,
-      label: q.label,
-      help: q.help,
-      type: q.type,
-      required: q.required,
-      field: q.field,
-      group: q.group,
-    })),
-    answers: section.questions.flatMap((q) =>
-      Array.from(
-        { length: q.group ? MAX_ENTRIES[q.group] : 1 },
-        (_, entry) => ({
-          questionId: q.id,
-          entry,
-          value: answers.get(q.id, entry),
-        }),
-      ).filter(
-        (a): a is { questionId: string; entry: number; value: string } =>
-          a.value !== null,
-      ),
-    ),
-  };
 }

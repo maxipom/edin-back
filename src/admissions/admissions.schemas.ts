@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { centerDay } from '../clinical-records/clinical-dates.js';
-import { AdmissionForm, SessionModality } from '../generated/prisma/enums.js';
+import {
+  AdmissionForm,
+  QuestionType,
+  SessionModality,
+} from '../generated/prisma/enums.js';
 import { isFullName, oneLine } from './admission-form.js';
 
 export { fieldValidationPipe } from '../common/field-validation.pipe.js';
@@ -66,6 +70,30 @@ export const saveSectionSchema = z.object({
   useKnownPerson: z.boolean('INVALID').default(false),
 });
 export type SaveSectionInput = z.infer<typeof saveSectionSchema>;
+
+/** The same from the patient's page (HU-16). */
+export const savePatientSectionSchema = saveSectionSchema.pick({
+  answers: true,
+});
+export type SavePatientSectionInput = z.infer<typeof savePatientSectionSchema>;
+
+/** Body of POST …/sections: "Agregar sección" (HU-16, criterion 4). */
+export const newSectionSchema = z.object({
+  title: cleanLine.pipe(z.string().min(1, 'REQUIRED').max(80, 'TOO_LONG')),
+  questions: z
+    .array(
+      z.object({
+        label: cleanLine.pipe(
+          z.string().min(1, 'REQUIRED').max(120, 'TOO_LONG'),
+        ),
+        type: z.enum(QuestionType, 'INVALID'),
+      }),
+      'INVALID',
+    )
+    .min(1, 'REQUIRED')
+    .max(30, 'TOO_LONG'),
+});
+export type NewSectionInput = z.infer<typeof newSectionSchema>;
 
 /** Body of POST /admissions/:id/assign (HU-17). */
 export const assignSchema = z.object({

@@ -10,22 +10,12 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import {
   AdmissionAccessService,
   requireInProgress,
-  type Tx,
 } from './admission-access.service.js';
-import {
-  type Answers,
-  type Section,
-  splitFullName,
-  summaryOf,
-  valueOf,
-} from './admission-form.js';
+import { summaryOf } from './admission-form.js';
 import type { AssignInput, CloseInput } from './admissions.schemas.js';
-import {
-  findDuplicate,
-  findKnownPerson,
-  insuranceLine,
-  readGroup,
-} from './known-person.js';
+import { sectionsOf } from './form-sections.js';
+import { findDuplicate, findKnownPerson } from './known-person.js';
+import { answeredFields, savePatient, shareAnswers } from './patient-data.js';
 
 /** GET /admissions/assignment-options (HU-17, criteria 2 and 3). */
 export interface AreaTherapists {
@@ -117,7 +107,7 @@ export class AdmissionOutcomeService {
       id,
       async (tx, admission) => {
         requireInProgress(admission);
-        const { sections } = admission.template;
+        const sections = sectionsOf(admission);
         const answers = await this.access.answers(admission, tx);
         const { ready, nationalId } = summaryOf(sections, answers);
         if (!ready || !nationalId) throw conflict('NOT_READY');
@@ -169,6 +159,13 @@ export class AdmissionOutcomeService {
               : {},
           );
         }
+        await shareAnswers(
+          tx,
+          { admissionId: id, patientId, userId: user.id },
+          sections,
+          answers,
+          answeredFields(sections, answers),
+        );
         const now = new Date();
         const record = await tx.clinicalRecord.create({
           data: {
@@ -253,122 +250,3 @@ export class AdmissionOutcomeService {
     await this.access.log(admission, user, origin, 'admission_reactivated');
   }
 }
-
-/** Without the blank ones: what EDIN had isn't erased by an empty field. */
-function withValue<T extends object>(data: T): Partial<T> {
-  return Object.fromEntries(
-    Object.entries(data).filter(([, value]) => value !== null),
-  ) as Partial<T>;
-}
-
-/**
- * The patient with the data of the form. If EDIN already had the person
- * (same DNI), it's the same row, up to date (HU-17, criterion 11).
- */
-async function savePatient(
-  tx: Tx,
-  sections: readonly Section[],
-  answers: Answers,
-  nationalId: string,
-  modality: Prisma.PatientUncheckedCreateInput['modality'],
-): Promise<string> {
-  const read = (field: Parameters<typeof valueOf>[2]) =>
-    valueOf(sections, answers, field);
-  const existing = await tx.person.findUnique({
-    where: { nationalId },
-    include: { user: { select: { id: true } }, patient: true },
-  });
-  const fullName = read('FULL_NAME') ?? '';
-  const birthDate = read('BIRTH_DATE');
-  const data = {
-    // How the name is split may have been corrected: kept if it's the same.
-    ...(existing && `${existing.firstName} ${existing.lastName}` === fullName
-      ? {}
-      : splitFullName(fullName)),
-    ...withValue({
-      preferredName: read('PREFERRED_NAME'),
-      pronouns: read('PRONOUNS'),
-      birthDate: birthDate ? new Date(birthDate) : null,
-      phone: read('PHONE'),
-      email: read('EMAIL'),
-      address: read('ADDRESS'),
-      city: read('CITY'),
-    }),
-  };
-  let personId: string;
-  if (!existing) {
-    const person = await tx.person.create({
-      data: { ...splitFullName(fullName), ...data, nationalId },
-    });
-    personId = person.id;
-  } else {
-    personId = existing.id;
-    // Someone of the team keeps their own data, edited in "Mi perfil".
-    if (!existing.user) {
-      await tx.person.update({ where: { id: personId }, data });
-    }
-  }
-
-  const insurance = read('HEALTH_INSURANCE');
-  const had = existing?.patient ? insuranceLine(existing.patient) : null;
-  const patientData = {
-    modality: modality ?? null,
-    ...(insurance && insurance !== had
-      ? { healthInsurance: insurance, healthInsurancePlan: null }
-      : {}),
-  };
-  const patient = await tx.patient.upsert({
-    where: { personId },
-    update: patientData,
-    create: { personId, ...patientData },
-  });
-
-  // The contacts of this form replace the previous ones, which stay inactive.
-  const emergency = readGroup(sections, answers, 'EMERGENCY_CONTACT').map(
-    (c) => ({
-      name: c.CONTACT_NAME,
-      relationship: c.CONTACT_RELATIONSHIP,
-      phone: c.CONTACT_PHONE,
-      address: c.CONTACT_ADDRESS,
-      flag: { isEmergencyContact: true },
-    }),
-  );
-  const guardians = readGroup(sections, answers, 'LEGAL_GUARDIAN').map((g) => ({
-    name: g.GUARDIAN_NAME,
-    relationship: g.GUARDIAN_RELATIONSHIP,
-    phone: g.GUARDIAN_PHONE,
-    address: null,
-    flag: { isLegalGuardian: true },
-  }));
-  await tx.patientContact.updateMany({
-    where: {
-      patientId: patient.id,
-      active: true,
-      // The adult form doesn't ask for guardians: the ones they had stay.
-      ...(guardians.length === 0 ? { isLegalGuardian: false } : {}),
-    },
-    data: { active: false },
-  });
-  for (const [position, contact] of [...emergency, ...guardians].entries()) {
-    await tx.patientContact.create({
-      data: {
-        ...contact.flag,
-        position,
-        relationship: contact.relationship ?? '',
-        patient: { connect: { id: patient.id } },
-        person: {
-          create: {
-            ...contactName(contact.name ?? ''),
-            phone: contact.phone ?? null,
-            address: contact.address ?? null,
-          },
-        },
-      },
-    });
-  }
-  return patient.id;
-}
-
-/** A contact may be loaded with one name only: "Marta". */
-const contactName = (name: string) =>
-  name.includes(' ') ? splitFullName(name) : { firstName: name, lastName: '' };

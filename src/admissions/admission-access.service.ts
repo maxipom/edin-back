@@ -27,6 +27,8 @@ export type Tx = Prisma.TransactionClient;
 
 const admissionInclude = {
   template: { include: { sections: FORM_SECTIONS } },
+  // Also the removed ones: they may be in the photo.
+  addedSections: FORM_SECTIONS,
   assignedBy: { select: { person: true } },
   closures: {
     orderBy: { closedAt: 'desc' },
@@ -97,13 +99,18 @@ export class AdmissionAccessService {
 
   /**
    * The answers in force or, once a therapist was assigned, the photo of
-   * that moment (HU-14, criterion 9.c).
+   * that moment (HU-14, criterion 9.c). `latest`: also the ones written
+   * later, from the patient's page (HU-16).
    */
-  async answers(admission: FullAdmission, db: Tx = this.prisma) {
+  async answers(
+    admission: FullAdmission,
+    db: Tx = this.prisma,
+    { latest = false } = {},
+  ) {
     const rows: AnswerValue[] = await db.admissionAnswer.findMany({
       where: {
         admissionId: admission.id,
-        ...(admission.assignedAt
+        ...(admission.assignedAt && !latest
           ? { answeredAt: { lte: admission.assignedAt } }
           : {}),
       },

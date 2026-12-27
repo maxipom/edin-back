@@ -22,6 +22,7 @@ import {
 } from './clinical-access.js';
 import { ageOn, centerDay, isoDay, latenessOf } from './clinical-dates.js';
 import { shownName } from './clinical-names.js';
+import { patientFormIds } from './patient-forms.js';
 
 /** A card of "Mis pacientes" (HU-20, criteria 5 to 9). */
 export interface MyPatientCard {
@@ -103,6 +104,8 @@ export interface PatientPage {
   viewerTreats: boolean;
   /** "Más acciones › Registro de actividad" (criterion 11, HU-32). */
   canViewActivity: boolean;
+  /** "Ver ficha" (HU-16): there is one, and they may see it. */
+  hasForm: boolean;
   clinicalRecords: RecordCard[];
   documents: PatientDocumentRow[];
 }
@@ -316,10 +319,13 @@ export class PatientsService {
     const viewerTreats = patient.clinicalRecords.some(
       (r) => r.therapistId === user.id,
     );
-    const documents = await this.visibleDocuments(
-      patient.id,
-      scope === 'all' ? 'all' : patient.clinicalRecords.map((r) => r.areaId),
-    );
+    const [documents, forms] = await Promise.all([
+      this.visibleDocuments(
+        patient.id,
+        scope === 'all' ? 'all' : patient.clinicalRecords.map((r) => r.areaId),
+      ),
+      patientFormIds(this.prisma, user, patient.id),
+    ]);
     const today = centerDay(now);
     const clinicalRecords = patient.clinicalRecords
       .sort(
@@ -380,6 +386,7 @@ export class PatientsService {
       scope,
       viewerTreats,
       canViewActivity: user.permissions.includes(PERMISSIONS.ACTIVITY_VIEW),
+      hasForm: forms.length > 0,
       clinicalRecords,
       documents,
     };

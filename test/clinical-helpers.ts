@@ -23,6 +23,10 @@ export const as = (app: INestApplication<App>, cookie: string) => ({
     request(app.getHttpServer()).post(path).set('Cookie', cookie).send(body),
   patch: (path: string, body: object) =>
     request(app.getHttpServer()).patch(path).set('Cookie', cookie).send(body),
+  put: (path: string, body: object) =>
+    request(app.getHttpServer()).put(path).set('Cookie', cookie).send(body),
+  delete: (path: string) =>
+    request(app.getHttpServer()).delete(path).set('Cookie', cookie),
 });
 
 /** A therapist with a license, ready to sign fixtures too. */

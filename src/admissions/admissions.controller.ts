@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -35,6 +36,8 @@ import {
   nameCheckSchema,
   type NewAdmissionInput,
   newAdmissionSchema,
+  type NewSectionInput,
+  newSectionSchema,
   type SaveSectionInput,
   saveSectionSchema,
   type SearchInput,
@@ -139,6 +142,38 @@ export class AdmissionsController {
       id,
       sectionId,
       body,
+      session.user,
+      originOf(req),
+    );
+  }
+
+  /**
+   * POST /admissions/:id/sections { title, questions: [{ label, type }] } →
+   * the admission, with the section at the end (HU-16). 409
+   * SECTION_NAME_TAKEN.
+   */
+  @Post(':id/sections')
+  addSection(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body({ schema: newSectionSchema, pipes: [fieldValidationPipe] })
+    body: NewSectionInput,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<AdmissionPage> {
+    return this.admissions.addSection(id, body, session.user, originOf(req));
+  }
+
+  /** DELETE …/sections/:sectionId → the admission. 409 SECTION_NOT_EMPTY. */
+  @Delete(':id/sections/:sectionId')
+  removeSection(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('sectionId', new ParseUUIDPipe()) sectionId: string,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<AdmissionPage> {
+    return this.admissions.removeSection(
+      id,
+      sectionId,
       session.user,
       originOf(req),
     );

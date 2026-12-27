@@ -42,7 +42,8 @@ interface KnownData {
   groups: Record<QuestionGroup, Values[]>;
 }
 
-const PERSON_FIELDS = [
+/** Who they are and how to reach them. */
+export const PERSON_FIELDS = [
   'FULL_NAME',
   'PREFERRED_NAME',
   'PRONOUNS',
