@@ -3,6 +3,7 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -11,6 +12,12 @@ import { CurrentSession } from '../auth/decorators.js';
 import { PermissionGuard, RequirePermission } from '../auth/permissions.js';
 import { originOf } from '../auth/request-origin.js';
 import type { ValidSession } from '../auth/sessions.service.js';
+import {
+  type ClinicalRecordPage,
+  ClinicalRecordsService,
+  type EvolutionsPage,
+} from './clinical-records.service.js';
+import { parsePeriod } from './evolution-period.js';
 import {
   type MyPatients,
   type PatientPage,
@@ -48,5 +55,43 @@ export class PatientsController {
     @Req() req: Request,
   ): Promise<PatientPage> {
     return this.patients.patientPage(id, session.user, originOf(req));
+  }
+}
+
+/** Clinical record (HU-24). Same access rule as the patient page. */
+@Controller('clinical-records')
+export class ClinicalRecordsController {
+  constructor(private readonly records: ClinicalRecordsService) {}
+
+  /** GET /clinical-records/:id → header and the first 10 evolutions. */
+  @Get(':id')
+  open(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<ClinicalRecordPage> {
+    return this.records.open(id, session.user, originOf(req));
+  }
+
+  /**
+   * GET /clinical-records/:id/evolutions → 10 evolutions. `period` filters
+   * ("last_3_months", "last_12_months" or a year) and `after=<evolutionId>`
+   * brings the next ones.
+   */
+  @Get(':id/evolutions')
+  evolutions(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Query('after', new ParseUUIDPipe({ optional: true }))
+    after: string | undefined,
+    @Query('period') period: unknown,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<EvolutionsPage> {
+    return this.records.evolutions(
+      id,
+      { after, period: parsePeriod(period) },
+      session.user,
+      originOf(req),
+    );
   }
 }
