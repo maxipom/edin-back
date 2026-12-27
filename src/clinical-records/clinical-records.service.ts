@@ -37,6 +37,11 @@ export interface SignatureView {
 
 export interface ClarificationNoteView extends SignatureView {
   id: string;
+  /**
+   * Set when it isn't the evolution's: Dirección clarifying on a closed
+   * record, "Firmada por … · Dirección · …" (HU-27, criterion 11).
+   */
+  signerRole: string | null;
   text: string;
 }
 
@@ -94,8 +99,9 @@ export interface ClinicalRecordPage extends EvolutionsPage {
   canViewActivity: boolean;
 }
 
-const signatureSelect = {
+export const signatureSelect = {
   signerName: true,
+  signerRole: true,
   licenseNumber: true,
   signedAt: true,
 } satisfies Prisma.SignatureSelect;
@@ -125,6 +131,19 @@ function toSignatureView(s: {
   };
 }
 
+export function toNoteView(
+  note: EvolutionRow['notes'][number],
+  evolutionRole: string | null,
+): ClarificationNoteView {
+  const role = note.signature.signerRole;
+  return {
+    id: note.id,
+    text: note.text,
+    signerRole: role === evolutionRole ? null : role,
+    ...toSignatureView(note.signature),
+  };
+}
+
 function toEvolutionView(e: EvolutionRow): EvolutionView {
   // Only signed evolutions are queried, so the signature is there.
   const signature = e.signature!;
@@ -135,11 +154,7 @@ function toEvolutionView(e: EvolutionRow): EvolutionView {
     sections: e.sections
       .filter((s) => s.text.trim() !== '')
       .map((s) => ({ title: s.title, text: s.text })),
-    notes: e.notes.map((n) => ({
-      id: n.id,
-      text: n.text,
-      ...toSignatureView(n.signature),
-    })),
+    notes: e.notes.map((n) => toNoteView(n, signature.signerRole)),
     ...toSignatureView(signature),
   };
 }

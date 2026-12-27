@@ -10,11 +10,25 @@ import {
   type SignerView,
   SigningService,
 } from '../signatures/signing.service.js';
-import { actorOf, conflict, manages, treats } from './clinical-access.js';
+import {
+  actorOf,
+  conflict,
+  manages,
+  notFound,
+  treats,
+} from './clinical-access.js';
 import { isoDay } from './clinical-dates.js';
-import type { SignDraftInput } from './clinical-records.schemas.js';
+import {
+  type ClarificationNoteView,
+  signatureSelect,
+  toNoteView,
+} from './clinical-records.service.js';
+import type {
+  NewNoteInput,
+  SignDraftInput,
+} from './clinical-records.schemas.js';
 import { DraftsService } from './drafts.service.js';
-import { evolutionHash } from './evolution-content.js';
+import { evolutionHash, noteHash } from './evolution-content.js';
 import {
   type Attempt,
   RecordAccessService,
@@ -23,7 +37,7 @@ import {
   type Tx,
 } from './record-access.service.js';
 
-/** Signs evolutions (HU-26). */
+/** Signs evolutions (HU-26) and their clarification notes (HU-27). */
 @Injectable()
 export class EvolutionsService {
   constructor(
@@ -106,6 +120,87 @@ export class EvolutionsService {
       });
       await this.logSigned(tx, record, attempt, 'evolution', draft.id);
     });
+  }
+
+  /**
+   * "+ Agregar nota aclaratoria" (HU-27): signed as it's created, never a
+   * draft. While the record is open, the treating therapist; once closed,
+   * only Dirección, who signs as such (criterion 11).
+   */
+  async addNote(
+    recordId: string,
+    evolutionId: string,
+    input: NewNoteInput,
+    session: ValidSession,
+    origin: RequestOrigin,
+  ): Promise<ClarificationNoteView> {
+    const { user } = session;
+    const attempt = { user, origin, action: 'clarification_note_signed' };
+    const allowed = (r: RecordRow) => mayWrite(user, r);
+    signsAs(user, await this.access.authorize(recordId, attempt, allowed));
+    const proof = await this.signing.verify(session, input.password, origin);
+
+    return this.access.change(
+      recordId,
+      attempt,
+      allowed,
+      async (tx, record) => {
+        const evolution = await tx.evolution.findFirst({
+          where: {
+            id: evolutionId,
+            clinicalRecordId: recordId,
+            signatureId: { not: null },
+          },
+          select: { signature: { select: { signerRole: true } } },
+        });
+        if (!evolution) throw notFound();
+        const evolutionRole = evolution.signature!.signerRole;
+        const include = { signature: { select: signatureSelect } } as const;
+
+        const existing = await tx.clarificationNote.findUnique({
+          where: { id: input.id },
+          include: {
+            signature: { select: { ...signatureSelect, signerId: true } },
+          },
+        });
+        if (existing) {
+          // The same note sent again, as in sign().
+          const same =
+            existing.evolutionId === evolutionId &&
+            existing.text === input.text &&
+            existing.signature.signerId === user.personId;
+          if (same) return toNoteView(existing, evolutionRole);
+          throw conflict('NOTE_EXISTS');
+        }
+
+        const signature = await this.signing.sign(
+          tx,
+          session,
+          signsAs(user, record),
+          proof,
+          noteHash({ id: input.id, evolutionId, text: input.text }),
+          origin,
+        );
+        const note = await tx.clarificationNote.create({
+          data: {
+            id: input.id,
+            evolutionId,
+            text: input.text,
+            signatureId: signature.id,
+            createdAt: signature.signedAt,
+          },
+          include,
+        });
+        await this.logSigned(
+          tx,
+          record,
+          attempt,
+          'clarification_note',
+          note.id,
+        );
+        return toNoteView(note, evolutionRole);
+      },
+    );
   }
 
   /** In the signature's transaction: without the log there's no signature. */

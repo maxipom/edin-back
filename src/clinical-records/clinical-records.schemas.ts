@@ -77,3 +77,17 @@ export const signDraftSchema = z.object({
   password,
 });
 export type SignDraftInput = z.infer<typeof signDraftSchema>;
+
+export const MAX_NOTE_LENGTH = 10_000;
+
+/** Body of POST …/evolutions/:evolutionId/notes (HU-27). */
+export const newNoteSchema = z.object({
+  /** Made by the browser: sending the same note twice signs it once. */
+  id: z.uuid('INVALID'),
+  /** Plain text. */
+  text: cleanText.pipe(
+    z.string().trim().min(1, 'REQUIRED').max(MAX_NOTE_LENGTH, 'TOO_LONG'),
+  ),
+  password,
+});
+export type NewNoteInput = z.infer<typeof newNoteSchema>;

@@ -1,10 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import type { App } from 'supertest/types.js';
-import type { Signer } from '../prisma/clinical-fixtures.js';
+import { createEvolution, type Signer } from '../prisma/clinical-fixtures.js';
 import { ActivityLogService } from '../src/activity-log/activity-log.service.js';
-import type { ClinicalRecordPage } from '../src/clinical-records/clinical-records.service.js';
+import type {
+  ClarificationNoteView,
+  ClinicalRecordPage,
+} from '../src/clinical-records/clinical-records.service.js';
 import type { SavedDraft } from '../src/clinical-records/drafts.service.js';
-import { evolutionHash } from '../src/clinical-records/evolution-content.js';
+import {
+  evolutionHash,
+  noteHash,
+} from '../src/clinical-records/evolution-content.js';
 import type { MemoryMailSender } from '../src/mail/memory-mail-sender.js';
 import type { PrismaService } from '../src/prisma/prisma.service.js';
 import {
@@ -21,7 +28,7 @@ const THERAPIST = 'e2e-sign-therapist@edin.test';
 const OTHER = 'e2e-sign-other@edin.test';
 const DIRECTOR = 'e2e-sign-director@edin.test';
 
-describe('Firma · HU-26 (e2e)', () => {
+describe('Firma · HU-26 and HU-27 (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   let mail: MemoryMailSender;
@@ -278,7 +285,7 @@ describe('Firma · HU-26 (e2e)', () => {
 
       // A new password brings signing back.
       await therapist.post('/password-reset/me').expect(202);
-      const token = /password-reset\/([\w-]+)/.exec(
+      const token = /reset-password\/([\w-]+)/.exec(
         mail.sent.at(-1)!.text,
       )![1]!;
       await therapist
@@ -298,6 +305,100 @@ describe('Firma · HU-26 (e2e)', () => {
       );
       expect(results.filter((r) => r.status === 400)).toHaveLength(4);
       expect(results.filter((r) => r.status === 423)).toHaveLength(5);
+    });
+  });
+
+  describe('HU-27 · Nota aclaratoria', () => {
+    const signedEvolution = async (closed = false) => {
+      const record = await newRecord(
+        prisma,
+        ana.userId,
+        closed ? { closed: { on: daysAgo(2), reason: 'Alta' } } : {},
+      );
+      const evolution = await createEvolution(prisma, {
+        clinicalRecordId: record.id,
+        signer: ana,
+        sessionDate: daysAgo(10),
+        modality: 'IN_PERSON',
+        sections: [['Intervención', 'Algo']],
+      });
+      const path = `/clinical-records/${record.id}`;
+      return {
+        record,
+        evolution,
+        path,
+        notes: `${path}/evolutions/${evolution.id}/notes`,
+      };
+    };
+
+    it('signs the note, below the evolution, which doesn’t change (criteria 2, 5 and 6)', async () => {
+      const { record, evolution, path, notes } = await signedEvolution();
+      const note = { id: randomUUID(), text: '  Donde dice 3,\ndebe decir 5 ' };
+      const res = await therapist.post(notes, note).expect(201);
+      expect(res.body).toMatchObject({
+        id: note.id,
+        text: 'Donde dice 3,\ndebe decir 5',
+        signerName: 'Ana Prueba',
+        signerRole: null,
+      });
+      // Again, because the answer got lost: still one.
+      await therapist.post(notes, note).expect(201);
+      const page = (await therapist.get(path).expect(200))
+        .body as ClinicalRecordPage;
+      expect(page.evolutions[0]!.notes).toEqual([res.body]);
+      const row = await prisma.clarificationNote.findUniqueOrThrow({
+        where: { id: note.id },
+        include: { signature: true },
+      });
+      expect(row.signature.contentHash).toBe(
+        noteHash({ id: note.id, evolutionId: evolution.id, text: row.text }),
+      );
+      const logs = await prisma.activityLog.findMany({
+        where: { clinicalRecordId: record.id, entity: 'clarification_note' },
+      });
+      expect(logs).toHaveLength(1);
+      expect(JSON.stringify(logs)).not.toContain('debe decir');
+    });
+
+    it('needs text, and at most 10,000 characters', async () => {
+      const { notes } = await signedEvolution();
+      for (const [text, error] of [
+        ['  \n ', 'REQUIRED'],
+        ['x'.repeat(10_001), 'TOO_LONG'],
+      ]) {
+        const res = await therapist
+          .post(notes, { id: randomUUID(), text })
+          .expect(400);
+        expect(res.body).toMatchObject({ fields: { text: error } });
+      }
+    });
+
+    it('not on a draft, nor on another record’s evolution', async () => {
+      const { path, draft } = await newDraft();
+      const { evolution } = await signedEvolution();
+      for (const id of [draft.id, evolution.id]) {
+        await therapist
+          .post(`${path}/evolutions/${id}/notes`, {
+            id: randomUUID(),
+            text: 'x',
+          })
+          .expect(404);
+      }
+    });
+
+    it('while open only the treating therapist; once closed, only Dirección (criteria 1 and 11)', async () => {
+      const open = await signedEvolution();
+      const body = () => ({ id: randomUUID(), text: 'Aclaración' });
+      await director.post(open.notes, body()).expect(403);
+      await other.post(open.notes, body()).expect(403);
+
+      const closed = await signedEvolution(true);
+      const late = await therapist.post(closed.notes, body()).expect(409);
+      expect(late.body).toMatchObject({ code: 'RECORD_CLOSED' });
+      const signer = await director.get(`${closed.path}/signer`).expect(200);
+      expect(signer.body).toMatchObject({ role: 'Dirección' });
+      const res = await director.post(closed.notes, body()).expect(201);
+      expect((res.body as ClarificationNoteView).signerRole).toBe('Dirección');
     });
   });
 });

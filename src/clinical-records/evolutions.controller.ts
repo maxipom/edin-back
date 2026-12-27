@@ -18,10 +18,13 @@ import {
   DraftSaveRateLimit,
   SignRateLimit,
 } from '../throttling/rate-limits.js';
+import type { ClarificationNoteView } from './clinical-records.service.js';
 import {
   fieldValidationPipe,
   type NewDraftInput,
   newDraftSchema,
+  type NewNoteInput,
+  newNoteSchema,
   type SaveDraftInput,
   saveDraftSchema,
   type SignDraftInput,
@@ -35,7 +38,7 @@ import {
 import { EvolutionsService } from './evolutions.service.js';
 
 /**
- * Writing and signing evolutions (HU-25 and HU-26). Who may depends on the record, not only on a
+ * Writing and signing evolutions (HU-25 to HU-27). Who may depends on the record, not only on a
  * permission, so the services check it: 403 RECORD_FORBIDDEN for anyone but
  * the treating therapist, 409 RECORD_CLOSED once it's closed.
  */
@@ -128,5 +131,28 @@ export class EvolutionsController {
     @Req() req: Request,
   ): Promise<void> {
     return this.evolutions.sign(id, draftId, body, session, originOf(req));
+  }
+
+  /**
+   * POST …/evolutions/:evolutionId/notes { id, text, password? } → 201, the
+   * note as it's shown (HU-27). Same errors as signing.
+   */
+  @Post('evolutions/:evolutionId/notes')
+  @SignRateLimit()
+  addNote(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('evolutionId', new ParseUUIDPipe()) evolutionId: string,
+    @Body({ schema: newNoteSchema, pipes: [fieldValidationPipe] })
+    body: NewNoteInput,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<ClarificationNoteView> {
+    return this.evolutions.addNote(
+      id,
+      evolutionId,
+      body,
+      session,
+      originOf(req),
+    );
   }
 }
