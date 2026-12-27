@@ -174,4 +174,18 @@ export class AdmissionsController {
   ): Promise<void> {
     return this.outcome.close(id, body, session.user, originOf(req));
   }
+
+  /**
+   * POST /admissions/:id/reactivate → 204. 409 ALREADY_OPEN |
+   * ADMISSION_STARTED | DUPLICATE_ADMISSION { admissionId, name, admittedOn }.
+   */
+  @Post(':id/reactivate')
+  @HttpCode(204)
+  reactivate(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<void> {
+    return this.outcome.reactivate(id, session.user, originOf(req));
+  }
 }
