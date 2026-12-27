@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { EvolutionFormat, SessionModality } from '../generated/prisma/enums.js';
+import {
+  DiagnosisStatus,
+  EvolutionFormat,
+  SessionModality,
+} from '../generated/prisma/enums.js';
 import { centerDay } from './clinical-dates.js';
 import { EVOLUTION_SECTIONS } from './evolution-content.js';
 
@@ -91,3 +95,15 @@ export const newNoteSchema = z.object({
   password,
 });
 export type NewNoteInput = z.infer<typeof newNoteSchema>;
+
+/** Free text of one or two lines: a diagnosis, a closing reason. */
+const shortText = cleanText.pipe(
+  z.string().trim().min(1, 'REQUIRED').max(300, 'TOO_LONG'),
+);
+
+/** Body of POST /clinical-records/:id/diagnoses (HU-60). */
+export const diagnosisSchema = z.object({
+  status: z.enum(DiagnosisStatus, 'REQUIRED'),
+  text: shortText,
+});
+export type DiagnosisInput = z.infer<typeof diagnosisSchema>;

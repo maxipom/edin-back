@@ -12,6 +12,8 @@ import { EvolutionsController } from './evolutions.controller.js';
 import { EvolutionsService } from './evolutions.service.js';
 import { PatientsService } from './patients.service.js';
 import { RecordAccessService } from './record-access.service.js';
+import { TreatmentController } from './treatment.controller.js';
+import { TreatmentService } from './treatment.service.js';
 
 /** Historias clínicas (ADR-001): patients, records and evolutions. */
 @Module({
@@ -21,6 +23,7 @@ import { RecordAccessService } from './record-access.service.js';
     PatientsController,
     ClinicalRecordsController,
     EvolutionsController,
+    TreatmentController,
   ],
   providers: [
     PatientsService,
@@ -28,6 +31,7 @@ import { RecordAccessService } from './record-access.service.js';
     RecordAccessService,
     DraftsService,
     EvolutionsService,
+    TreatmentService,
   ],
 })
 export class ClinicalRecordsModule {}

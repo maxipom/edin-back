@@ -76,6 +76,10 @@ export interface ClinicalRecordPage extends EvolutionsPage {
   evolutionYears: number[];
   /** The one in force. */
   diagnosis: { status: DiagnosisStatus; text: string } | null;
+  /** "Ver historial" with more than one (HU-60, criterion 4). */
+  diagnosisCount: number;
+  /** "+ Registrar diagnóstico" / "Actualizar" (HU-60, criterion 1). */
+  canRecordDiagnosis: boolean;
   /**
    * The viewer is the treating therapist: sees "+ Nueva evolución" and
    * "Solicitar copia" (criterion 3), and the breadcrumb starts at "Mis
@@ -188,7 +192,10 @@ export class ClinicalRecordsService {
           select: { status: true, text: true },
         },
         _count: {
-          select: { evolutions: { where: { signatureId: { not: null } } } },
+          select: {
+            evolutions: { where: { signatureId: { not: null } } },
+            diagnoses: true,
+          },
         },
       },
     });
@@ -221,6 +228,8 @@ export class ClinicalRecordsService {
       evolutionCount: r._count.evolutions,
       evolutionYears,
       diagnosis: r.diagnoses[0] ?? null,
+      diagnosisCount: r._count.diagnoses,
+      canRecordDiagnosis: writes,
       isTreatingTherapist: treating,
       draft,
       suggestedFormat,
