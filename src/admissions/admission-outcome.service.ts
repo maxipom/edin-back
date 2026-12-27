@@ -2,10 +2,14 @@ import { Injectable } from '@nestjs/common';
 import type { RequestOrigin } from '../activity-log/activity-log.service.js';
 import { PERMISSIONS } from '../auth/permissions.js';
 import type { SessionUser } from '../auth/session-user.js';
+import {
+  type AreaTherapists,
+  areasWithTherapists,
+  findTherapistOf,
+} from '../clinical-records/area-therapists.js';
 import { conflict } from '../clinical-records/clinical-access.js';
 import { centerDay } from '../clinical-records/clinical-dates.js';
 import { shownName } from '../clinical-records/clinical-names.js';
-import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   AdmissionAccessService,
@@ -17,31 +21,6 @@ import { sectionsOf } from './form-sections.js';
 import { findDuplicate, findKnownPerson } from './known-person.js';
 import { answeredFields, savePatient, shareAnswers } from './patient-data.js';
 
-/** GET /admissions/assignment-options (HU-17, criteria 2 and 3). */
-export interface AreaTherapists {
-  id: string;
-  name: string;
-  therapists: {
-    id: string;
-    firstName: string;
-    lastName: string;
-    /** Open clinical records, in any area: "[N] pacientes". */
-    patients: number;
-  }[];
-}
-
-const ACTIVE_THERAPIST = {
-  status: 'ACTIVE',
-  roles: {
-    some: {
-      role: {
-        active: true,
-        permissions: { some: { permission: 'RECORDS_TREAT' } },
-      },
-    },
-  },
-} satisfies Prisma.UserWhereInput;
-
 /** How an admission ends, or goes on: HU-17, HU-18 and HU-19. */
 @Injectable()
 export class AdmissionOutcomeService {
@@ -52,44 +31,7 @@ export class AdmissionOutcomeService {
 
   /** Every active area; fewest patients first, then by last name. */
   async assignmentOptions(): Promise<AreaTherapists[]> {
-    const areas = await this.prisma.area.findMany({
-      where: { active: true },
-      include: {
-        users: {
-          where: { user: ACTIVE_THERAPIST },
-          select: {
-            user: {
-              select: {
-                id: true,
-                person: true,
-                _count: {
-                  select: { clinicalRecords: { where: { closedAt: null } } },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
-    return areas
-      .sort((a, b) => a.name.localeCompare(b.name, 'es'))
-      .map((area) => ({
-        id: area.id,
-        name: area.name,
-        therapists: area.users
-          .map(({ user }) => ({
-            id: user.id,
-            firstName: user.person.preferredName ?? user.person.firstName,
-            lastName: user.person.lastName,
-            patients: user._count.clinicalRecords,
-          }))
-          .sort(
-            (a, b) =>
-              a.patients - b.patients ||
-              a.lastName.localeCompare(b.lastName, 'es') ||
-              a.firstName.localeCompare(b.firstName, 'es'),
-          ),
-      }));
+    return areasWithTherapists(this.prisma);
   }
 
   /**
@@ -113,18 +55,9 @@ export class AdmissionOutcomeService {
         if (!ready || !nationalId) throw conflict('NOT_READY');
 
         // The list they chose from may be old by now.
-        const [area, therapist] = await Promise.all([
-          tx.area.findFirst({ where: { id: areaId, active: true } }),
-          tx.user.findFirst({
-            where: {
-              id: therapistId,
-              ...ACTIVE_THERAPIST,
-              areas: { some: { areaId } },
-            },
-            select: { person: true },
-          }),
-        ]);
-        if (!area || !therapist) throw conflict('THERAPIST_UNAVAILABLE');
+        const chosen = await findTherapistOf(tx, areaId, therapistId);
+        if (!chosen) throw conflict('THERAPIST_UNAVAILABLE');
+        const { area, therapist } = chosen;
 
         // They became a patient after the DNI was loaded here.
         if (!admission.personConfirmed) {

@@ -1,8 +1,10 @@
 import {
+  Body,
   Controller,
   Get,
   Param,
   ParseUUIDPipe,
+  Post,
   Query,
   Req,
   UseGuards,
@@ -17,7 +19,13 @@ import {
   ClinicalRecordsService,
   type EvolutionsPage,
 } from './clinical-records.service.js';
+import {
+  fieldValidationPipe,
+  type OpenRecordInput,
+  openRecordSchema,
+} from './clinical-records.schemas.js';
 import { parsePeriod } from './evolution-period.js';
+import { NewRecordsService, type RecordOption } from './new-records.service.js';
 import {
   type MyPatients,
   type PatientPage,
@@ -45,7 +53,10 @@ export class MyPatientsController {
  */
 @Controller('patients')
 export class PatientsController {
-  constructor(private readonly patients: PatientsService) {}
+  constructor(
+    private readonly patients: PatientsService,
+    private readonly newRecords: NewRecordsService,
+  ) {}
 
   /** GET /patients/:id → 403 PATIENT_FORBIDDEN · 404 NOT_FOUND. */
   @Get(':id')
@@ -55,6 +66,35 @@ export class PatientsController {
     @Req() req: Request,
   ): Promise<PatientPage> {
     return this.patients.patientPage(id, session.user, originOf(req));
+  }
+
+  /**
+   * GET /patients/:id/record-options → areas with their therapists, and the
+   * record the patient already has open in each (HU-57). Only Dirección.
+   */
+  @Get(':id/record-options')
+  recordOptions(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<RecordOption[]> {
+    return this.newRecords.options(id, session.user, originOf(req));
+  }
+
+  /**
+   * POST /patients/:id/clinical-records { areaId, therapistId } → 201 { id }.
+   * 409 THERAPIST_UNAVAILABLE | AREA_TAKEN { clinicalRecordId, area,
+   * therapistName }.
+   */
+  @Post(':id/clinical-records')
+  openRecord(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body({ schema: openRecordSchema, pipes: [fieldValidationPipe] })
+    body: OpenRecordInput,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<{ id: string }> {
+    return this.newRecords.open(id, body, session.user, originOf(req));
   }
 }
 

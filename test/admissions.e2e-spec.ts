@@ -12,7 +12,7 @@ import type {
   AdmissionList,
   AdmissionOptions,
 } from '../src/admissions/admissions-list.service.js';
-import type { AreaTherapists } from '../src/admissions/admission-outcome.service.js';
+import type { AreaTherapists } from '../src/clinical-records/area-therapists.js';
 import type {
   AdmissionPage,
   SavedSection,

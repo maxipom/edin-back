@@ -111,3 +111,10 @@ export type DiagnosisInput = z.infer<typeof diagnosisSchema>;
 /** Body of POST /clinical-records/:id/close (HU-23). */
 export const closeSchema = z.object({ reason: shortText });
 export type CloseInput = z.infer<typeof closeSchema>;
+
+/** Body of POST /patients/:id/clinical-records (HU-57). */
+export const openRecordSchema = z.object({
+  areaId: z.uuid('REQUIRED'),
+  therapistId: z.uuid('REQUIRED'),
+});
+export type OpenRecordInput = z.infer<typeof openRecordSchema>;

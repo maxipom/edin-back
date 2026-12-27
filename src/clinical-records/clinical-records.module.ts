@@ -10,6 +10,7 @@ import { SignaturesModule } from '../signatures/signatures.module.js';
 import { DraftsService } from './drafts.service.js';
 import { EvolutionsController } from './evolutions.controller.js';
 import { EvolutionsService } from './evolutions.service.js';
+import { NewRecordsService } from './new-records.service.js';
 import { PatientsService } from './patients.service.js';
 import { RecordAccessService } from './record-access.service.js';
 import { TreatmentController } from './treatment.controller.js';
@@ -27,6 +28,7 @@ import { TreatmentService } from './treatment.service.js';
   ],
   providers: [
     PatientsService,
+    NewRecordsService,
     ClinicalRecordsService,
     RecordAccessService,
     DraftsService,

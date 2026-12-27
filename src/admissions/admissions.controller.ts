@@ -17,10 +17,8 @@ import { RequirePermission } from '../auth/permissions.js';
 import { originOf } from '../auth/request-origin.js';
 import type { ValidSession } from '../auth/sessions.service.js';
 import { AdmissionsGuard } from './admission-access.service.js';
-import {
-  AdmissionOutcomeService,
-  type AreaTherapists,
-} from './admission-outcome.service.js';
+import type { AreaTherapists } from '../clinical-records/area-therapists.js';
+import { AdmissionOutcomeService } from './admission-outcome.service.js';
 import {
   type AdmissionList,
   type AdmissionOptions,

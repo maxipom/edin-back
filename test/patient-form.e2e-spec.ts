@@ -240,7 +240,9 @@ describe('Ficha del paciente (e2e)', () => {
         .flatMap((s) => s.questions)
         .filter((q) => q.locked)
         .map((q) => q.field);
-      expect(locked.sort()).toEqual(['BIRTH_DATE', 'NATIONAL_ID']);
+      expect(
+        locked.toSorted((a, b) => String(a).localeCompare(String(b))),
+      ).toEqual(['BIRTH_DATE', 'NATIONAL_ID']);
       for (const values of [
         { NATIONAL_ID: uniqueDni() },
         { BIRTH_DATE: '1990-01-01' },

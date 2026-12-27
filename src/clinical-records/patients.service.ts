@@ -14,6 +14,7 @@ import type {
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   actorOf,
+  manages,
   notFound,
   patientForbidden,
   readableRecords,
@@ -106,6 +107,8 @@ export interface PatientPage {
   canViewActivity: boolean;
   /** "Ver ficha" (HU-16): there is one, and they may see it. */
   hasForm: boolean;
+  /** "+ Abrir historia clínica" (HU-57): only Dirección. */
+  canOpenRecord: boolean;
   clinicalRecords: RecordCard[];
   documents: PatientDocumentRow[];
 }
@@ -387,6 +390,7 @@ export class PatientsService {
       viewerTreats,
       canViewActivity: user.permissions.includes(PERMISSIONS.ACTIVITY_VIEW),
       hasForm: forms.length > 0,
+      canOpenRecord: manages(user),
       clinicalRecords,
       documents,
     };
