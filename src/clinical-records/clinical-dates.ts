@@ -1,0 +1,80 @@
+/**
+ * Dates of the clinical module. Session dates are calendar days (no time),
+ * and "today" is the center's day in Argentina, not the server's UTC day:
+ * at 22:00 in Buenos Aires it's already tomorrow in UTC.
+ */
+export const CENTER_TIME_ZONE = 'America/Argentina/Buenos_Aires';
+
+/** An evolution is late after more than 21 days (HU-20, criterion 7). */
+export const OVERDUE_AFTER_DAYS = 21;
+
+const DAY_MS = 24 * 60 * 60_000;
+
+const dayFormat = new Intl.DateTimeFormat('en-CA', {
+  timeZone: CENTER_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/** The center's calendar day of an instant, as "YYYY-MM-DD". */
+export function centerDay(instant: Date): string {
+  // en-CA formats as YYYY-MM-DD.
+  return dayFormat.format(instant);
+}
+
+/**
+ * A @db.Date column as "YYYY-MM-DD". Prisma returns those as UTC midnight,
+ * so the UTC day is the stored day.
+ */
+export function isoDay(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+/** Whole days from `day` ("YYYY-MM-DD") to `today` ("YYYY-MM-DD"). */
+export function daysBetween(day: string, today: string): number {
+  return Math.round((Date.parse(today) - Date.parse(day)) / DAY_MS);
+}
+
+/** Full years between a birth date and today, both "YYYY-MM-DD". */
+export function ageOn(birthDate: string, today: string): number {
+  const [by, bm, bd] = birthDate.split('-').map(Number) as [
+    number,
+    number,
+    number,
+  ];
+  const [ty, tm, td] = today.split('-').map(Number) as [number, number, number];
+  const hadBirthday = tm > bm || (tm === bm && td >= bd);
+  return ty - by - (hadBirthday ? 0 : 1);
+}
+
+/** How late an open clinical record is. */
+export interface Lateness {
+  /** Session date of the last signed evolution, or null if there is none. */
+  lastEvolutionDate: string | null;
+  /** Days since that evolution; null without evolutions. */
+  daysSinceLastEvolution: number | null;
+  /**
+   * Days counted for the late rule: since the last signed evolution, or
+   * since the record was opened if it has none yet (HU-20, criterion 7).
+   */
+  daysWithoutEvolution: number;
+  overdue: boolean;
+}
+
+export function latenessOf(
+  openedAt: string,
+  lastEvolutionDate: string | null,
+  today: string,
+): Lateness {
+  const daysSinceLastEvolution =
+    lastEvolutionDate === null ? null : daysBetween(lastEvolutionDate, today);
+  const daysWithoutEvolution =
+    daysSinceLastEvolution ?? daysBetween(openedAt, today);
+  return {
+    lastEvolutionDate,
+    daysSinceLastEvolution,
+    daysWithoutEvolution,
+    overdue: daysWithoutEvolution > OVERDUE_AFTER_DAYS,
+  };
+}
