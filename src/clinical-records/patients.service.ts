@@ -1,9 +1,26 @@
 import { Injectable } from '@nestjs/common';
+import {
+  ActivityLogService,
+  type RequestOrigin,
+} from '../activity-log/activity-log.service.js';
 import type { SessionUser } from '../auth/session-user.js';
 import { shownFirstName } from '../common/person-name.js';
-import type { Prisma } from '../generated/prisma/client.js';
+import { PERMISSIONS } from '../auth/permissions.js';
+import type {
+  DiagnosisStatus,
+  Prisma,
+  SessionModality,
+} from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { centerDay, isoDay, latenessOf } from './clinical-dates.js';
+import {
+  actorOf,
+  notFound,
+  patientForbidden,
+  type RecordScope,
+  recordScopeOf,
+} from './clinical-access.js';
+import { ageOn, centerDay, isoDay, latenessOf } from './clinical-dates.js';
+import { shownName } from './clinical-names.js';
 
 /** A card of "Mis pacientes" (HU-20, criteria 5 to 9). */
 export interface MyPatientCard {
@@ -26,6 +43,68 @@ export interface MyPatients {
   closed: MyPatientCard[];
 }
 
+/** A clinical record card on the patient page (HU-22, criterion 4). */
+export interface RecordCard {
+  id: string;
+  area: string;
+  therapistName: string;
+  closedAt: string | null;
+  /** Reason of the last closure; null while open. */
+  closingReason: string | null;
+  lastEvolutionDate: string | null;
+  daysSinceLastEvolution: number | null;
+  overdue: boolean;
+  /** Only the treating therapist learns there is a draft (criterion 4). */
+  hasDraft: boolean;
+  /** The one in force; null: "a definir". */
+  diagnosis: { status: DiagnosisStatus; text: string } | null;
+}
+
+/** A row of "Documentos" (HU-22, criterion 6). */
+export interface PatientDocumentRow {
+  id: string;
+  title: string;
+  documentType: string;
+  fileName: string;
+  mimeType: string;
+  uploadedBy: string;
+  uploadedAt: string;
+  /** The type asks for signatures: show "Firmado" or "Pendiente de firma". */
+  requiresSignature: boolean;
+  /** Set once signed: "Firmado por [signedBy] el [signedAt]". */
+  signedAt: string | null;
+  signedBy: string | null;
+}
+
+/** GET /patients/:id (HU-22). */
+export interface PatientPage {
+  id: string;
+  firstName: string;
+  lastName: string;
+  pronouns: string | null;
+  age: number | null;
+  nationalId: string | null;
+  modality: SessionModality | null;
+  healthInsurance: string | null;
+  healthInsurancePlan: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  emergencyContact: {
+    name: string;
+    relationship: string;
+    phone: string | null;
+  } | null;
+  /** "own": "Historia clínica" and "Mis pacientes"; "all": the plural and the registry. */
+  scope: RecordScope;
+  /** The viewer treats this patient: the breadcrumb goes to "Mis pacientes". */
+  viewerTreats: boolean;
+  /** "Más acciones › Registro de actividad" (criterion 11, HU-32). */
+  canViewActivity: boolean;
+  clinicalRecords: RecordCard[];
+  documents: PatientDocumentRow[];
+}
+
 /** Last signed evolution of a record: the one that dates "Último registro". */
 const lastSignedEvolution = {
   where: { signatureId: { not: null } },
@@ -43,7 +122,10 @@ const draftCount = {
 
 @Injectable()
 export class PatientsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly activityLog: ActivityLogService,
+  ) {}
 
   /**
    * "Mis pacientes" (HU-20): patients with a clinical record of the logged
@@ -141,5 +223,172 @@ export class PatientsService {
           (b.closedAt ?? '').localeCompare(a.closedAt ?? '') || byName(a, b),
       );
     return { inTreatment, closed };
+  }
+
+  /** The patient page (HU-22). */
+  async patientPage(
+    id: string,
+    user: SessionUser,
+    origin: RequestOrigin,
+    now = new Date(),
+  ): Promise<PatientPage> {
+    const scope = recordScopeOf(user);
+    const patient = await this.prisma.patient.findUnique({
+      where: { id },
+      include: {
+        person: true,
+        contacts: {
+          where: { isEmergencyContact: true },
+          orderBy: { createdAt: 'asc' },
+          take: 1,
+          include: { person: true },
+        },
+        clinicalRecords: {
+          // A therapist's query never brings the records of other areas or
+          // therapists (criterion 5): what isn't loaded can't leak.
+          where: scope === 'all' ? {} : { therapistId: user.id },
+          include: {
+            area: { select: { name: true } },
+            therapist: { select: { person: true } },
+            evolutions: lastSignedEvolution,
+            _count: draftCount,
+            closures: {
+              where: { reopenedAt: null },
+              take: 1,
+              select: { reason: true },
+            },
+            diagnoses: {
+              orderBy: { recordedAt: 'desc' },
+              take: 1,
+              select: { status: true, text: true },
+            },
+          },
+        },
+      },
+    });
+    const viewerTreats =
+      patient?.clinicalRecords.some((r) => r.therapistId === user.id) ?? false;
+    const allowed =
+      patient !== null &&
+      (scope === 'all' || (scope === 'own' && viewerTreats));
+    await this.activityLog.recordBestEffort({
+      ...actorOf(user, origin),
+      action: 'patient_viewed',
+      entity: 'patient',
+      entityId: patient?.id,
+      patientId: patient?.id,
+      outcome: allowed ? 'success' : 'denied',
+    });
+    if (!allowed) {
+      // A therapist gets the same answer for someone else's patient and for
+      // an id that doesn't exist: they can't learn who is a patient.
+      throw scope === 'all' ? notFound() : patientForbidden();
+    }
+
+    const documents = await this.visibleDocuments(
+      patient.id,
+      scope === 'all' ? 'all' : patient.clinicalRecords.map((r) => r.areaId),
+    );
+    const today = centerDay(now);
+    const clinicalRecords = patient.clinicalRecords
+      .sort(
+        (a, b) =>
+          // Closed ones go last (criterion 4), then by area (criterion 5).
+          Number(a.closedAt !== null) - Number(b.closedAt !== null) ||
+          a.area.name.localeCompare(b.area.name, 'es'),
+      )
+      .map((r): RecordCard => {
+        const lastEvolutionDate = r.evolutions[0]
+          ? isoDay(r.evolutions[0].sessionDate)
+          : null;
+        const late = latenessOf(isoDay(r.openedAt), lastEvolutionDate, today);
+        return {
+          id: r.id,
+          area: r.area.name,
+          therapistName: shownName(r.therapist.person),
+          closedAt: r.closedAt ? centerDay(r.closedAt) : null,
+          closingReason: r.closedAt ? (r.closures[0]?.reason ?? null) : null,
+          lastEvolutionDate,
+          daysSinceLastEvolution: late.daysSinceLastEvolution,
+          overdue: r.closedAt === null && late.overdue,
+          hasDraft:
+            r.closedAt === null &&
+            r.therapistId === user.id &&
+            r._count.evolutions > 0,
+          diagnosis: r.diagnoses[0] ?? null,
+        };
+      });
+
+    const person = patient.person;
+    const contact = patient.contacts[0];
+    return {
+      id: patient.id,
+      firstName: shownFirstName(person),
+      lastName: person.lastName,
+      pronouns: person.pronouns,
+      age: person.birthDate ? ageOn(isoDay(person.birthDate), today) : null,
+      nationalId: person.nationalId,
+      modality: patient.modality,
+      healthInsurance: patient.healthInsurance,
+      healthInsurancePlan: patient.healthInsurancePlan,
+      phone: person.phone,
+      email: person.email,
+      address: person.address,
+      emergencyContact: contact
+        ? {
+            name: shownName(contact.person),
+            relationship: contact.relationship,
+            phone: contact.person.phone,
+          }
+        : null,
+      scope,
+      viewerTreats,
+      canViewActivity: user.permissions.includes(PERMISSIONS.ACTIVITY_VIEW),
+      clinicalRecords,
+      documents,
+    };
+  }
+
+  /**
+   * "Documentos" (HU-22, criterion 6). Dirección sees the whole folder. A
+   * therapist sees the general ones and the ones of the areas where they
+   * treat this patient; the filter is in the query, so a document of another
+   * area never reaches the answer.
+   */
+  private async visibleDocuments(
+    patientId: string,
+    areaIds: 'all' | string[],
+  ): Promise<PatientDocumentRow[]> {
+    const rows = await this.prisma.document.findMany({
+      where: {
+        patientId,
+        active: true,
+        ...(areaIds === 'all'
+          ? {}
+          : { OR: [{ areaId: null }, { areaId: { in: areaIds } }] }),
+      },
+      orderBy: [{ uploadedAt: 'desc' }, { id: 'desc' }],
+      include: {
+        documentType: { select: { name: true, signers: true } },
+        uploadedBy: true,
+        signatures: {
+          orderBy: { signedAt: 'desc' },
+          take: 1,
+          select: { signerName: true },
+        },
+      },
+    });
+    return rows.map((d) => ({
+      id: d.id,
+      title: d.title,
+      documentType: d.documentType.name,
+      fileName: d.fileName,
+      mimeType: d.mimeType,
+      uploadedBy: shownName(d.uploadedBy),
+      uploadedAt: d.uploadedAt.toISOString(),
+      requiresSignature: d.documentType.signers.length > 0,
+      signedAt: d.signedAt?.toISOString() ?? null,
+      signedBy: d.signedAt ? (d.signatures[0]?.signerName ?? null) : null,
+    }));
   }
 }
