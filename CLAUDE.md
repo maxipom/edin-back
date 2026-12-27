@@ -37,6 +37,11 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - `Document.areaId` vacío = documento general del paciente. Al crear uno de un área, guardarla siempre: sin área lo ven todos sus terapeutas.
 - Estado de una historia: `clinical_record.closed_at`. Se escribe en la misma transacción que su fila en `clinical_record_closure` (motivo, quién, reapertura). El diagnóstico vigente es la última fila de `diagnosis`.
 - Reglas que cuida la base (índices parciales y triggers, solo en la migración): una historia abierta por paciente y área, un borrador por historia, y nada firmado se edita ni se borra.
+- Todo lo que escribe en una historia pasa por `RecordAccessService.change()`: chequea permiso, toma la fila de la historia (`FOR UPDATE`) y vuelve a chequear adentro. Así cerrar, firmar y guardar el borrador se esperan entre sí.
+- Borradores (`drafts.service.ts`): cada guardado manda la `version` sobre la que se escribió; si ya cambió, 409 `DRAFT_CHANGED` y no se pisa nada. Solo su autor sabe que existe. Textos en Markdown.
+- Firma (`src/signatures/`): `verify()` va antes de la transacción (un intento fallido queda contado aunque no se firme nada) y `sign()` adentro. Se pide contraseña solo si la sesión entró con Google y todavía no la escribió (`session.password_verified_at`). Cinco errores pausan la firma, no la sesión.
+- No cambiar `evolutionHash` ni `noteHash` (`evolution-content.ts`): las firmas anteriores parecerían alteradas.
+- Conflictos: 409 con un código (`RECORD_CLOSED`, `DRAFT_PENDING`, `AREA_TAKEN`…); el texto lo pone el front.
 - Registro de actividad: las lecturas usan `recordBestEffort`; la firma y la copia usan `record(evento, tx)` en la misma transacción. Nunca guardar textos clínicos en `details`.
 - Datos de prueba: `prisma/clinical-fixtures.ts` (seed y e2e).
 
