@@ -629,18 +629,24 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
       await get(`/clinical-records/${luciaRecord}`, admissions).expect(403);
 
       const logs = await prisma.activityLog.findMany({
-        where: { action: 'clinical_record_viewed', entityId: luciaRecord },
+        where: {
+          action: {
+            in: ['clinical_record_viewed', 'clinical_record_evolutions_viewed'],
+          },
+          entityId: luciaRecord,
+        },
         orderBy: { occurredAt: 'desc' },
         take: 5,
         include: { actor: { select: { user: { select: { email: true } } } } },
       });
-      expect(logs.map((l) => [l.actor?.user?.email, l.outcome])).toEqual([
-        [ADMISSIONS, 'denied'],
-        [COORDINATOR, 'denied'],
-        [SECRETARY, 'denied'],
-        // Opening it and asking for its evolutions.
-        [OTHER_THERAPIST, 'denied'],
-        [OTHER_THERAPIST, 'denied'],
+      expect(
+        logs.map((l) => [l.actor?.user?.email, l.action, l.outcome]),
+      ).toEqual([
+        [ADMISSIONS, 'clinical_record_viewed', 'denied'],
+        [COORDINATOR, 'clinical_record_viewed', 'denied'],
+        [SECRETARY, 'clinical_record_viewed', 'denied'],
+        [OTHER_THERAPIST, 'clinical_record_evolutions_viewed', 'denied'],
+        [OTHER_THERAPIST, 'clinical_record_viewed', 'denied'],
       ]);
       expect(logs[0]).toMatchObject({
         patientId: lucia,

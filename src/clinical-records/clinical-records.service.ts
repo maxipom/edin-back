@@ -134,6 +134,10 @@ function toEvolutionView(e: EvolutionRow): EvolutionView {
   };
 }
 
+/** What the activity log calls each way of reading a record. */
+type ReadAction =
+  'clinical_record_viewed' | 'clinical_record_evolutions_viewed';
+
 @Injectable()
 export class ClinicalRecordsService {
   constructor(
@@ -169,7 +173,7 @@ export class ClinicalRecordsService {
           },
         },
       }));
-    if (!r) throw await this.deny(id, user, origin);
+    if (!r) throw await this.deny('clinical_record_viewed', id, user, origin);
     await this.logRead('clinical_record_viewed', r, user, origin);
     const [page, evolutionYears] = await Promise.all([
       this.evolutionsPage(r.id, {}),
@@ -219,7 +223,14 @@ export class ClinicalRecordsService {
         where: { id, ...readable },
         select: { id: true, patientId: true },
       }));
-    if (!record) throw await this.deny(id, user, origin);
+    if (!record) {
+      throw await this.deny(
+        'clinical_record_evolutions_viewed',
+        id,
+        user,
+        origin,
+      );
+    }
     if (query.after) {
       const cursor = await this.prisma.evolution.findFirst({
         where: {
@@ -245,7 +256,12 @@ export class ClinicalRecordsService {
    * for a record of someone else and one that doesn't exist, unless the
    * viewer can see every record anyway.
    */
-  private async deny(id: string, user: SessionUser, origin: RequestOrigin) {
+  private async deny(
+    action: ReadAction,
+    id: string,
+    user: SessionUser,
+    origin: RequestOrigin,
+  ) {
     // Only the ids, for the activity log.
     const record = await this.prisma.clinicalRecord.findUnique({
       where: { id },
@@ -253,7 +269,7 @@ export class ClinicalRecordsService {
     });
     await this.activityLog.recordBestEffort({
       ...actorOf(user, origin),
-      action: 'clinical_record_viewed',
+      action,
       entity: 'clinical_record',
       entityId: record?.id,
       patientId: record?.patientId,
@@ -264,7 +280,7 @@ export class ClinicalRecordsService {
   }
 
   private logRead(
-    action: 'clinical_record_viewed' | 'clinical_record_evolutions_viewed',
+    action: ReadAction,
     record: { id: string; patientId: string },
     user: SessionUser,
     origin: RequestOrigin,
