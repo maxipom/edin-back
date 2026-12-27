@@ -17,6 +17,68 @@ const DAY_MS = 24 * 60 * 60_000;
 const before = (n: number) => new Date(Date.now() - n * DAY_MS);
 const daysAgo = (n: number) => centerDay(before(n));
 
+/**
+ * The admission of the patients that seed-clinical.ts creates, to try "Ver
+ * ficha" (HU-16). Also in a database seeded before: only for who lacks one.
+ */
+export async function seedPatientForms(prisma: PrismaClient) {
+  const ines = await prisma.user.findUniqueOrThrow({
+    where: { email: 'admision@edin.test' },
+  });
+  const patients = await prisma.patient.findMany({
+    where: { admissions: { none: {} }, clinicalRecords: { some: {} } },
+    include: {
+      person: true,
+      contacts: {
+        where: { isEmergencyContact: true, active: true },
+        take: 1,
+        include: { person: true },
+      },
+      clinicalRecords: { orderBy: { openedAt: 'asc' }, take: 1 },
+    },
+  });
+  for (const { id, person, contacts, clinicalRecords } of patients) {
+    const contact = contacts[0];
+    const record = clinicalRecords[0]!;
+    // Noon in Buenos Aires: the day is the same there.
+    const assignedAt = new Date(record.openedAt.getTime() + 15 * 60 * 60_000);
+    const values = {
+      PREFERRED_NAME: person.preferredName,
+      PRONOUNS: person.pronouns,
+      NATIONAL_ID: person.nationalId,
+      BIRTH_DATE: person.birthDate?.toISOString().slice(0, 10),
+      PHONE: person.phone,
+      EMAIL: person.email,
+      ADDRESS: person.address,
+      CITY: person.city,
+      CONTACT_NAME:
+        contact && `${contact.person.firstName} ${contact.person.lastName}`,
+      CONTACT_RELATIONSHIP: contact?.relationship,
+      CONTACT_PHONE: contact?.person.phone,
+    };
+    const admission = await createAdmission(prisma, {
+      fullName: `${person.firstName} ${person.lastName}`,
+      admittedOn: assignedAt.toISOString().slice(0, 10),
+      inChargeId: ines.id,
+      answeredAt: assignedAt,
+      values: {
+        REASON: CONTACT_VALUES.REASON,
+        ...Object.fromEntries(Object.entries(values).filter(([, v]) => v)),
+      },
+    });
+    await prisma.admission.update({
+      where: { id: admission.id },
+      data: {
+        assignedAt,
+        assignedById: ines.id,
+        patientId: id,
+        clinicalRecordId: record.id,
+      },
+    });
+  }
+  console.log(`✔ forms of ${patients.length} patients`);
+}
+
 export async function seedAdmissions(prisma: PrismaClient) {
   if ((await prisma.admission.count()) > 0) {
     console.log('✔ admissions already seeded');

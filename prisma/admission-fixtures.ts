@@ -29,6 +29,8 @@ export interface AdmissionInput {
   /** Fills every question of the first N sections that `values` leaves out. */
   completeSections?: number;
   closed?: { at: Date; reason: string; byId: string };
+  /** When the values were loaded; now, if it isn't said. */
+  answeredAt?: Date;
 }
 
 /** Enough for the required sections of both forms, except the DNI. */
@@ -89,7 +91,11 @@ export async function createAdmission(db: Db, a: AdmissionInput) {
       ...summaryOf(template.sections, new Answers(answers)),
       closedAt: a.closed?.at ?? null,
       answers: {
-        create: answers.map((v) => ({ ...v, answeredById: a.inChargeId })),
+        create: answers.map((v) => ({
+          ...v,
+          answeredById: a.inChargeId,
+          ...(a.answeredAt ? { answeredAt: a.answeredAt } : {}),
+        })),
       },
     },
   });

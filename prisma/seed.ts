@@ -14,7 +14,7 @@ import {
   PrismaClient,
   type UserStatus,
 } from '../src/generated/prisma/client.js';
-import { seedAdmissions } from './seed-admissions.js';
+import { seedAdmissions, seedPatientForms } from './seed-admissions.js';
 import { seedClinicalRecords } from './seed-clinical.js';
 
 if (process.env['NODE_ENV'] === 'production') {
@@ -146,6 +146,7 @@ async function main() {
   }
   await seedClinicalRecords(prisma);
   await seedAdmissions(prisma);
+  await seedPatientForms(prisma);
   console.log(`Test users' password: ${PASSWORD}`);
 }
 
