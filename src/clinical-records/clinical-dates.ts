@@ -56,7 +56,8 @@ export interface Lateness {
   daysSinceLastEvolution: number | null;
   /**
    * Days counted for the late rule: since the last signed evolution, or
-   * since the record was opened if it has none yet (HU-20, criterion 7).
+   * since the record was opened if it has none yet (HU-20, criterion 7);
+   * at most, since it was last reopened (HU-59, criterion 6).
    */
   daysWithoutEvolution: number;
   overdue: boolean;
@@ -66,11 +67,16 @@ export function latenessOf(
   openedAt: string,
   lastEvolutionDate: string | null,
   today: string,
+  reopenedAt: string | null = null,
 ): Lateness {
   const daysSinceLastEvolution =
     lastEvolutionDate === null ? null : daysBetween(lastEvolutionDate, today);
-  const daysWithoutEvolution =
-    daysSinceLastEvolution ?? daysBetween(openedAt, today);
+  const from = lastEvolutionDate ?? openedAt;
+  const daysWithoutEvolution = daysBetween(
+    // "YYYY-MM-DD" days sort as text.
+    reopenedAt !== null && reopenedAt > from ? reopenedAt : from,
+    today,
+  );
   return {
     lastEvolutionDate,
     daysSinceLastEvolution,

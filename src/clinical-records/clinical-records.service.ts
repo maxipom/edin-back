@@ -70,6 +70,12 @@ export interface ClosureView {
   closedAt: string;
 }
 
+/** One of "Ver cierres anteriores" (HU-59, criterion 5). */
+export interface PastClosureView extends ClosureView {
+  reopenedByName: string;
+  reopenedAt: string;
+}
+
 /** GET /clinical-records/:id (HU-24). */
 export interface ClinicalRecordPage extends EvolutionsPage {
   id: string;
@@ -80,6 +86,10 @@ export interface ClinicalRecordPage extends EvolutionsPage {
   closedAt: string | null;
   /** The closure in force; null while it's open. */
   closure: ClosureView | null;
+  /** The ones that ended in a reopening, newest first. */
+  pastClosures: PastClosureView[];
+  /** "Reabierta el [fecha]": the last time, while it's open (HU-59). */
+  reopenedAt: string | null;
   /** Signed evolutions only. */
   evolutionCount: number;
   /** Years with signed evolutions, newest first: the "Período" options (criterion 4). */
@@ -111,6 +121,8 @@ export interface ClinicalRecordPage extends EvolutionsPage {
   canAddNote: boolean;
   /** "Más acciones › Cerrar tratamiento" (HU-23, criterion 1). */
   canClose: boolean;
+  /** "Reabrir tratamiento" (HU-59, criterion 1). */
+  canReopen: boolean;
   /** "Registro de actividad" (HU-32). */
   canViewActivity: boolean;
 }
@@ -217,7 +229,10 @@ export class ClinicalRecordsService {
         },
         closures: {
           orderBy: { closedAt: 'desc' },
-          include: { closedBy: { select: { person: true } } },
+          include: {
+            closedBy: { select: { person: true } },
+            reopenedBy: { select: { person: true } },
+          },
         },
         _count: {
           select: {
@@ -241,6 +256,17 @@ export class ClinicalRecordsService {
       writes ? this.drafts.suggestedFormat(r.id, user.id) : null,
     ]);
     const [lastClosure] = r.closures;
+    const pastClosures = r.closures.flatMap((c): PastClosureView[] =>
+      c.reopenedAt && c.reopenedBy
+        ? [
+            {
+              ...toClosureView(c),
+              reopenedByName: shownName(c.reopenedBy.person),
+              reopenedAt: c.reopenedAt.toISOString(),
+            },
+          ]
+        : [],
+    );
     const can = (p: SessionUser['permissions'][number]) =>
       user.permissions.includes(p);
     return {
@@ -255,6 +281,8 @@ export class ClinicalRecordsService {
       openedAt: isoDay(r.openedAt),
       closedAt: r.closedAt ? centerDay(r.closedAt) : null,
       closure: r.closedAt && lastClosure ? toClosureView(lastClosure) : null,
+      pastClosures,
+      reopenedAt: r.closedAt ? null : (pastClosures[0]?.reopenedAt ?? null),
       evolutionCount: r._count.evolutions,
       evolutionYears,
       diagnosis: r.diagnoses[0] ?? null,
@@ -265,6 +293,7 @@ export class ClinicalRecordsService {
       suggestedFormat,
       canAddNote: r.closedAt ? can(PERMISSIONS.RECORDS_MANAGE) : treating,
       canClose: r.closedAt === null && (treating || manages(user)),
+      canReopen: r.closedAt !== null && (treating || manages(user)),
       canViewActivity: can(PERMISSIONS.ACTIVITY_VIEW),
       ...page,
     };

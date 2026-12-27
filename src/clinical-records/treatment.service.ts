@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { RequestOrigin } from '../activity-log/activity-log.service.js';
 import type { SessionUser } from '../auth/session-user.js';
-import type { DiagnosisStatus } from '../generated/prisma/client.js';
+import { type DiagnosisStatus, Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { canRead, conflict, manages, treats } from './clinical-access.js';
 import { shownName } from './clinical-names.js';
@@ -10,6 +10,7 @@ import {
   RecordAccessService,
   type RecordRow,
   requireOpen,
+  type Tx,
 } from './record-access.service.js';
 
 /** A row of "Historial del diagnóstico" (HU-60, criterion 4). */
@@ -23,7 +24,8 @@ export interface DiagnosisEntry {
   recordedAt: string;
 }
 
-/** The course of the treatment: diagnosis (HU-60) and closing (HU-23). */
+/** The course of the treatment: diagnosis (HU-60) and closing (HU-23) and
+ * reopening (HU-59). */
 @Injectable()
 export class TreatmentService {
   constructor(
@@ -167,6 +169,95 @@ export class TreatmentService {
       },
     );
     await this.access.log(record, attempt, 'success');
+  }
+
+  /**
+   * "Reabrir tratamiento" (HU-59): Dirección, or the therapist who had it.
+   * It goes on where it was, with the same therapist and its history; the
+   * closure keeps who reopened it. Dirección learns what stops it; the
+   * therapist only that it can't be (REOPEN_BLOCKED), because the reason
+   * would tell them who else treats the patient (criterion 4).
+   */
+  async reopen(
+    recordId: string,
+    user: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<void> {
+    const attempt = { user, origin, action: 'clinical_record_reopened' };
+    const allowed = (r: RecordRow) => maySteer(user, r);
+    const blocked = (code: string, extra: Record<string, unknown>) =>
+      manages(user) ? conflict(code, extra) : conflict('REOPEN_BLOCKED');
+    try {
+      const record = await this.access.change(
+        recordId,
+        attempt,
+        allowed,
+        async (tx, r) => {
+          if (!r.closedAt) throw conflict('ALREADY_OPEN');
+          const taken = await this.openInSameArea(tx, r);
+          if (taken) throw blocked('AREA_TAKEN', taken);
+          const therapist = await tx.user.findUniqueOrThrow({
+            where: { id: r.therapistId },
+            select: {
+              person: true,
+              status: true,
+              roles: {
+                where: {
+                  role: {
+                    active: true,
+                    permissions: { some: { permission: 'RECORDS_TREAT' } },
+                  },
+                },
+                take: 1,
+              },
+            },
+          });
+          if (therapist.status !== 'ACTIVE' || therapist.roles.length === 0) {
+            throw blocked('THERAPIST_INACTIVE', {
+              therapistName: shownName(therapist.person),
+            });
+          }
+          await tx.clinicalRecordClosure.updateMany({
+            where: { clinicalRecordId: recordId, reopenedAt: null },
+            data: { reopenedAt: new Date(), reopenedById: user.id },
+          });
+          await tx.clinicalRecord.update({
+            where: { id: recordId },
+            data: { closedAt: null },
+          });
+          return r;
+        },
+      );
+      await this.access.log(record, attempt, 'success');
+    } catch (err) {
+      // Another record of that area was opened at the same time: the index
+      // of one open record per patient and area stopped this one.
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        const record = await this.access.authorize(recordId, attempt, allowed);
+        const taken = await this.openInSameArea(this.prisma, record);
+        throw blocked('AREA_TAKEN', taken ?? {});
+      }
+      throw err;
+    }
+  }
+
+  private async openInSameArea(
+    db: Pick<Tx, 'clinicalRecord'>,
+    record: RecordRow,
+  ): Promise<{ therapistName: string } | null> {
+    const open = await db.clinicalRecord.findFirst({
+      where: {
+        patientId: record.patientId,
+        areaId: record.areaId,
+        closedAt: null,
+        id: { not: record.id },
+      },
+      select: { therapist: { select: { person: true } } },
+    });
+    return open && { therapistName: shownName(open.therapist.person) };
   }
 }
 

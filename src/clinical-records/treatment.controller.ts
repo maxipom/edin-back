@@ -22,7 +22,7 @@ import {
 import { type DiagnosisEntry, TreatmentService } from './treatment.service.js';
 
 /**
- * The course of the treatment (HU-60, HU-23). As in EvolutionsController, who may
+ * The course of the treatment (HU-60, HU-23, HU-59). As in EvolutionsController, who may
  * depends on the record: 403 RECORD_FORBIDDEN.
  */
 @Controller('clinical-records/:id')
@@ -81,5 +81,19 @@ export class TreatmentController {
     @Req() req: Request,
   ): Promise<void> {
     return this.treatment.close(id, body, session.user, originOf(req));
+  }
+
+  /**
+   * POST …/reopen → 204. 409 ALREADY_OPEN; to Dirección, AREA_TAKEN |
+   * THERAPIST_INACTIVE { therapistName }; to the therapist, REOPEN_BLOCKED.
+   */
+  @Post('reopen')
+  @HttpCode(204)
+  reopen(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<void> {
+    return this.treatment.reopen(id, session.user, originOf(req));
   }
 }

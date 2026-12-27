@@ -191,4 +191,114 @@ describe('Tratamiento (e2e)', () => {
       await other.get(`${path}/close-check`).expect(403);
     });
   });
+
+  describe('HU-59 · Reabrir tratamiento', () => {
+    const closedRecord = () =>
+      newRecord(prisma, ana.userId, {
+        openedAt: '2026-01-10',
+        closed: { on: '2026-09-30', reason: 'Alta acordada' },
+      });
+
+    it('goes on where it was and keeps the closure (criteria 1, 3, 5 and 6)', async () => {
+      const record = await closedRecord();
+      const path = `/clinical-records/${record.id}`;
+      const before = await therapist.get(path).expect(200);
+      expect(before.body).toMatchObject({ canReopen: true, pastClosures: [] });
+      await director.post(`${path}/reopen`).expect(204);
+      const page = await therapist.get(path).expect(200);
+      expect(page.body).toMatchObject({
+        closedAt: null,
+        closure: null,
+        canReopen: false,
+        canClose: true,
+        suggestedFormat: 'INTEGRATIVE',
+        pastClosures: [
+          {
+            reason: 'Alta acordada',
+            closedByName: 'Ana Prueba',
+            reopenedByName: 'Test E2e',
+          },
+        ],
+      });
+      expect(
+        (page.body as { reopenedAt: string | null }).reopenedAt,
+      ).toBeTruthy();
+      // Months without evolutions, but reopened today: not late.
+      const patient = await therapist
+        .get(`/patients/${record.patientId}`)
+        .expect(200);
+      expect(patient.body).toMatchObject({
+        clinicalRecords: [{ overdue: false, closingReason: null }],
+      });
+      const again = await director.post(`${path}/reopen`).expect(409);
+      expect(again.body).toMatchObject({ code: 'ALREADY_OPEN' });
+      expect(
+        await prisma.activityLog.count({
+          where: {
+            clinicalRecordId: record.id,
+            action: 'clinical_record_reopened',
+            outcome: 'success',
+          },
+        }),
+      ).toBe(1);
+      // Closed again: only the new reason is in force.
+      await therapist.post(`${path}/close`, { reason: 'Mudanza' }).expect(204);
+      const closed = await therapist.get(path).expect(200);
+      expect(closed.body).toMatchObject({
+        closure: { reason: 'Mudanza' },
+        pastClosures: [{ reason: 'Alta acordada' }],
+        reopenedAt: null,
+      });
+      // Their own therapist can reopen it too.
+      await therapist.post(`${path}/reopen`).expect(204);
+    });
+
+    it('not with another open record in the area: only Dirección learns whose (criterion 4)', async () => {
+      const record = await closedRecord();
+      const bruno = await prisma.user.findUniqueOrThrow({
+        where: { email: OTHER },
+      });
+      await prisma.clinicalRecord.create({
+        data: {
+          patientId: record.patientId,
+          areaId: record.areaId,
+          therapistId: bruno.id,
+          openedAt: new Date('2026-10-05'),
+        },
+      });
+      const path = `/clinical-records/${record.id}/reopen`;
+      const toDirector = await director.post(path).expect(409);
+      expect(toDirector.body).toMatchObject({
+        code: 'AREA_TAKEN',
+        therapistName: 'Bruno Prueba',
+      });
+      const toTherapist = await therapist.post(path).expect(409);
+      expect(toTherapist.body).toMatchObject({ code: 'REOPEN_BLOCKED' });
+      expect(JSON.stringify(toTherapist.body)).not.toContain('Bruno');
+    });
+
+    it('not without an active therapist (criterion 4)', async () => {
+      const gone = await prepareMember(
+        prisma,
+        'e2e-treat-gone@edin.test',
+        ['Terapeuta'],
+        { status: 'DISABLED', firstName: 'Carla', lastName: 'Baja' },
+      );
+      const record = await newRecord(prisma, gone.id, {
+        closed: { on: '2026-09-30', reason: 'Alta' },
+      });
+      const res = await director
+        .post(`/clinical-records/${record.id}/reopen`)
+        .expect(409);
+      expect(res.body).toMatchObject({
+        code: 'THERAPIST_INACTIVE',
+        therapistName: 'Carla Baja',
+      });
+    });
+
+    it('nobody else reopens it', async () => {
+      const record = await closedRecord();
+      await other.post(`/clinical-records/${record.id}/reopen`).expect(403);
+    });
+  });
 });

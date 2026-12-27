@@ -120,6 +120,20 @@ const draftCount = {
   },
 } satisfies Prisma.ClinicalRecordCountOutputTypeDefaultArgs;
 
+/**
+ * The latest closure: the reason if the record is closed, when it was
+ * reopened if it's open again.
+ */
+const lastClosure = {
+  orderBy: { closedAt: 'desc' },
+  take: 1,
+  select: { reason: true, reopenedAt: true },
+} satisfies Prisma.ClinicalRecord$closuresArgs;
+
+/** The day an open record was last reopened (HU-59). */
+const reopenedDay = (closures: { reopenedAt: Date | null }[]) =>
+  closures[0]?.reopenedAt ? centerDay(closures[0].reopenedAt) : null;
+
 @Injectable()
 export class PatientsService {
   constructor(
@@ -142,6 +156,7 @@ export class PatientsService {
         closedAt: true,
         patient: { select: { person: true } },
         evolutions: lastSignedEvolution,
+        closures: lastClosure,
         _count: draftCount,
       },
     });
@@ -157,7 +172,12 @@ export class PatientsService {
         ? isoDay(r.evolutions[0].sessionDate)
         : null;
       const open = r.closedAt === null;
-      const late = latenessOf(isoDay(r.openedAt), lastEvolutionDate, today);
+      const late = latenessOf(
+        isoDay(r.openedAt),
+        lastEvolutionDate,
+        today,
+        reopenedDay(r.closures),
+      );
       const prev = byPatient.get(r.patientId);
       const acc: Acc = prev ?? {
         card: {
@@ -252,11 +272,7 @@ export class PatientsService {
             therapist: { select: { person: true } },
             evolutions: lastSignedEvolution,
             _count: draftCount,
-            closures: {
-              where: { reopenedAt: null },
-              take: 1,
-              select: { reason: true },
-            },
+            closures: lastClosure,
             diagnoses: {
               orderBy: { recordedAt: 'desc' },
               take: 1,
@@ -301,7 +317,12 @@ export class PatientsService {
         const lastEvolutionDate = r.evolutions[0]
           ? isoDay(r.evolutions[0].sessionDate)
           : null;
-        const late = latenessOf(isoDay(r.openedAt), lastEvolutionDate, today);
+        const late = latenessOf(
+          isoDay(r.openedAt),
+          lastEvolutionDate,
+          today,
+          reopenedDay(r.closures),
+        );
         return {
           id: r.id,
           area: r.area.name,

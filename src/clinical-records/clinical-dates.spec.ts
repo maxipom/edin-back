@@ -47,4 +47,21 @@ describe('latenessOf (HU-20, criterion 7)', () => {
     });
     expect(latenessOf('2026-11-01', null, '2026-12-16').overdue).toBe(true);
   });
+
+  it('reopened, counts from that day until there is a newer evolution (HU-59)', () => {
+    const today = '2026-12-16';
+    expect(
+      latenessOf('2026-01-01', '2026-06-01', today, '2026-12-10'),
+    ).toMatchObject({
+      daysSinceLastEvolution: 198,
+      daysWithoutEvolution: 6,
+      overdue: false,
+    });
+    expect(
+      latenessOf('2026-01-01', '2026-06-01', today, '2026-11-01').overdue,
+    ).toBe(true);
+    expect(
+      latenessOf('2026-01-01', '2026-12-15', today, '2026-11-01'),
+    ).toMatchObject({ daysWithoutEvolution: 1 });
+  });
 });
