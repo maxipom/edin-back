@@ -45,6 +45,16 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - Registro de actividad: las lecturas usan `recordBestEffort` (también las que solo piden más evoluciones); la firma y la copia usan `record(evento, tx)` en la misma transacción. Nunca guardar textos clínicos en `details`.
 - Datos de prueba: `prisma/clinical-fixtures.ts` (seed y e2e).
 
+## Admisiones (`src/admissions/`)
+
+- Las fichas son datos: `form_template` (modelo y versión) → secciones → preguntas, cargadas por migración. Las de hoy son provisorias (HU-64): las reales van como versión 2 en otra migración, sin tocar la 1. El código solo conoce las preguntas con `field`.
+- `admission-form.ts` tiene las reglas sin base de datos: qué está completo, qué valores se aceptan, cómo se parte el nombre. Las columnas de resumen de `admission` (`full_name` a `ready`) salen siempre de `summaryOf()`.
+- Respuestas: solo se agregan filas y vale la última (trigger). Al asignar, la ficha queda como estaba en `assigned_at` (la "foto").
+- Todo cambio pasa por `AdmissionAccessService.change()`: toma la fila y, si choca con un índice único, corre una vez más. Si ya se asignó o cerró: 409 `ADMISSION_CHANGED`.
+- El paciente se crea recién al asignar. Un DNI no puede estar en dos admisiones en curso (índice parcial). Si EDIN ya tiene a la persona (`known-person.ts`), pregunta antes de usar sus datos y nunca dice si está en tratamiento.
+- El navegador manda solo las respuestas que cambiaron, así dos personas no se pisan.
+- Datos de prueba: `prisma/admission-fixtures.ts`.
+
 ## Comandos
 
 - `npm run db:up` → Postgres local (docker-compose).
