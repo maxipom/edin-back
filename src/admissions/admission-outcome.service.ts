@@ -198,6 +198,25 @@ export class AdmissionOutcomeService {
       `${area.name} · ${shownName(therapist.person)}`,
     );
   }
+
+  /** "Cerrar admisión" (HU-18): they didn't start. The form stays as it is. */
+  async close(
+    id: string,
+    { reason }: CloseInput,
+    user: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<void> {
+    const admission = await this.access.change(id, async (tx, found) => {
+      requireInProgress(found);
+      const closedAt = new Date();
+      await tx.admissionClosure.create({
+        data: { admissionId: id, reason, closedById: user.id, closedAt },
+      });
+      await tx.admission.update({ where: { id }, data: { closedAt } });
+      return found;
+    });
+    await this.access.log(admission, user, origin, 'admission_closed');
+  }
 }
 
 /** Without the blank ones: what EDIN had isn't erased by an empty field. */

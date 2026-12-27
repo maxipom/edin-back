@@ -161,4 +161,17 @@ export class AdmissionsController {
   ): Promise<void> {
     return this.outcome.assign(id, body, session.user, originOf(req));
   }
+
+  /** POST /admissions/:id/close { reason } → 204. */
+  @Post(':id/close')
+  @HttpCode(204)
+  close(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body({ schema: closeSchema, pipes: [fieldValidationPipe] })
+    body: CloseInput,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<void> {
+    return this.outcome.close(id, body, session.user, originOf(req));
+  }
 }
