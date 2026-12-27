@@ -117,6 +117,8 @@ export class OnboardingService {
           status: 'ACTIVE',
           failedAttempts: 0,
           passwordLockedAt: null,
+          signingFailedAttempts: 0,
+          signingLockedAt: null,
         },
       });
       await tx.invitation.update({

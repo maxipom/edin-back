@@ -13,28 +13,38 @@ import type { Request } from 'express';
 import { CurrentSession } from '../auth/decorators.js';
 import { originOf } from '../auth/request-origin.js';
 import type { ValidSession } from '../auth/sessions.service.js';
-import { DraftSaveRateLimit } from '../throttling/rate-limits.js';
+import type { SignerView } from '../signatures/signing.service.js';
+import {
+  DraftSaveRateLimit,
+  SignRateLimit,
+} from '../throttling/rate-limits.js';
 import {
   fieldValidationPipe,
   type NewDraftInput,
   newDraftSchema,
   type SaveDraftInput,
   saveDraftSchema,
+  type SignDraftInput,
+  signDraftSchema,
 } from './clinical-records.schemas.js';
 import {
   DraftsService,
   type EvolutionSheet,
   type SavedDraft,
 } from './drafts.service.js';
+import { EvolutionsService } from './evolutions.service.js';
 
 /**
- * Writing evolutions (HU-25). Who may depends on the record, not only on a
+ * Writing and signing evolutions (HU-25 and HU-26). Who may depends on the record, not only on a
  * permission, so the services check it: 403 RECORD_FORBIDDEN for anyone but
  * the treating therapist, 409 RECORD_CLOSED once it's closed.
  */
 @Controller('clinical-records/:id')
 export class EvolutionsController {
-  constructor(private readonly drafts: DraftsService) {}
+  constructor(
+    private readonly drafts: DraftsService,
+    private readonly evolutions: EvolutionsService,
+  ) {}
 
   /** GET …/drafts/current → the sheet, with their draft if there is one. */
   @Get('drafts/current')
@@ -89,5 +99,34 @@ export class EvolutionsController {
     @Req() req: Request,
   ): Promise<void> {
     return this.drafts.discard(id, draftId, session.user, originOf(req));
+  }
+
+  /** GET …/signer → what "Confirmá tu firma" shows (HU-26, criterion 1). */
+  @Get('signer')
+  signer(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<SignerView> {
+    return this.evolutions.signer(id, session, originOf(req));
+  }
+
+  /**
+   * POST …/drafts/:draftId/sign { version, password? } → 204.
+   * 400 VALIDATION { fields.password, attemptsLeft } · 423 SIGNING_PAUSED ·
+   * 409 DRAFT_CHANGED | RECORD_CLOSED.
+   */
+  @Post('drafts/:draftId/sign')
+  @HttpCode(204)
+  @SignRateLimit()
+  sign(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('draftId', new ParseUUIDPipe()) draftId: string,
+    @Body({ schema: signDraftSchema, pipes: [fieldValidationPipe] })
+    body: SignDraftInput,
+    @CurrentSession() session: ValidSession,
+    @Req() req: Request,
+  ): Promise<void> {
+    return this.evolutions.sign(id, draftId, body, session, originOf(req));
   }
 }

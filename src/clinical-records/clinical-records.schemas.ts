@@ -64,3 +64,16 @@ export const saveDraftSchema = z
   .object({ ...draftFields, version: z.int('INVALID').positive('INVALID') })
   .refine(oneTextPerSection, sectionsIssue);
 export type SaveDraftInput = z.infer<typeof saveDraftSchema>;
+
+/**
+ * Asked for only when the session came in with Google and hasn't typed it
+ * yet (HU-26, criterion 9). Whether it's missing is SigningService's call.
+ */
+const password = z.string({ error: 'INVALID' }).optional();
+
+/** Body of POST …/drafts/:draftId/sign: signs that version, no other. */
+export const signDraftSchema = z.object({
+  version: z.int('INVALID').positive('INVALID'),
+  password,
+});
+export type SignDraftInput = z.infer<typeof signDraftSchema>;

@@ -177,7 +177,9 @@ describe('HU-25 · Cargar evolución (e2e)', () => {
       therapist.post(path, sheet('Uno')),
       therapist.post(path, sheet('Dos')),
     ]);
-    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(results.map((r) => r.status).sort((a, b) => a - b)).toEqual([
+      201, 409,
+    ]);
     expect(
       await prisma.evolution.count({ where: { clinicalRecordId: record.id } }),
     ).toBe(1);

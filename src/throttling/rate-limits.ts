@@ -73,6 +73,20 @@ export const DraftSaveRateLimit = () =>
   });
 
 /**
+ * Signing (HU-26): 20 per minute per signed-in person. It may run argon2,
+ * and five wrong passwords pause it anyway.
+ */
+export const SignRateLimit = () =>
+  Throttle({
+    default: {
+      ttl: MINUTE,
+      limit: 20,
+      getTracker: (req: Record<string, unknown>) =>
+        sessionTracker(req as unknown as RequestWithSession),
+    },
+  });
+
+/**
  * First login (HU-03): 20 requests per minute per IP across its three
  * endpoints. They are public, and creating the password runs argon2 (slow on
  * purpose), so a script must not be able to fire hashes or database lookups
