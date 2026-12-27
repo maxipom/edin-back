@@ -16,6 +16,7 @@ import {
   actorOf,
   notFound,
   patientForbidden,
+  readableRecords,
   type RecordScope,
   recordScopeOf,
 } from './clinical-access.js';
@@ -233,58 +234,70 @@ export class PatientsService {
     now = new Date(),
   ): Promise<PatientPage> {
     const scope = recordScopeOf(user);
-    const patient = await this.prisma.patient.findUnique({
-      where: { id },
-      include: {
-        person: true,
-        contacts: {
-          where: { isEmergencyContact: true },
-          orderBy: { createdAt: 'asc' },
-          take: 1,
-          include: { person: true },
+    const readable = readableRecords(user);
+    const patient =
+      readable &&
+      (await this.prisma.patient.findFirst({
+        // A therapist's query only finds the patients they treat (criterion 8).
+        where: {
+          id,
+          ...(scope === 'all' ? {} : { clinicalRecords: { some: readable } }),
         },
-        clinicalRecords: {
-          // A therapist's query never brings the records of other areas or
-          // therapists (criterion 5): what isn't loaded can't leak.
-          where: scope === 'all' ? {} : { therapistId: user.id },
-          include: {
-            area: { select: { name: true } },
-            therapist: { select: { person: true } },
-            evolutions: lastSignedEvolution,
-            _count: draftCount,
-            closures: {
-              where: { reopenedAt: null },
-              take: 1,
-              select: { reason: true },
-            },
-            diagnoses: {
-              orderBy: { recordedAt: 'desc' },
-              take: 1,
-              select: { status: true, text: true },
+        include: {
+          person: true,
+          contacts: {
+            where: { isEmergencyContact: true },
+            orderBy: { createdAt: 'asc' },
+            take: 1,
+            include: { person: true },
+          },
+          clinicalRecords: {
+            // A therapist's query never brings the records of other areas or
+            // therapists (criterion 5): what isn't loaded can't leak.
+            where: readable,
+            include: {
+              area: { select: { name: true } },
+              therapist: { select: { person: true } },
+              evolutions: lastSignedEvolution,
+              _count: draftCount,
+              closures: {
+                where: { reopenedAt: null },
+                take: 1,
+                select: { reason: true },
+              },
+              diagnoses: {
+                orderBy: { recordedAt: 'desc' },
+                take: 1,
+                select: { status: true, text: true },
+              },
             },
           },
         },
-      },
-    });
-    const viewerTreats =
-      patient?.clinicalRecords.some((r) => r.therapistId === user.id) ?? false;
-    const allowed =
-      patient !== null &&
-      (scope === 'all' || (scope === 'own' && viewerTreats));
+      }));
+    // When it's denied, only the id, for the activity log.
+    const target =
+      patient ??
+      (await this.prisma.patient.findUnique({
+        where: { id },
+        select: { id: true },
+      }));
     await this.activityLog.recordBestEffort({
       ...actorOf(user, origin),
       action: 'patient_viewed',
       entity: 'patient',
-      entityId: patient?.id,
-      patientId: patient?.id,
-      outcome: allowed ? 'success' : 'denied',
+      entityId: target?.id,
+      patientId: target?.id,
+      outcome: patient ? 'success' : 'denied',
     });
-    if (!allowed) {
+    if (!scope || !patient) {
       // A therapist gets the same answer for someone else's patient and for
       // an id that doesn't exist: they can't learn who is a patient.
       throw scope === 'all' ? notFound() : patientForbidden();
     }
 
+    const viewerTreats = patient.clinicalRecords.some(
+      (r) => r.therapistId === user.id,
+    );
     const documents = await this.visibleDocuments(
       patient.id,
       scope === 'all' ? 'all' : patient.clinicalRecords.map((r) => r.areaId),

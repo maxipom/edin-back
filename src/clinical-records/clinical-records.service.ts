@@ -15,6 +15,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import {
   actorOf,
   notFound,
+  readableRecords,
   recordForbidden,
   recordScopeOf,
 } from './clinical-access.js';
@@ -149,27 +150,27 @@ export class ClinicalRecordsService {
     user: SessionUser,
     origin: RequestOrigin,
   ): Promise<ClinicalRecordPage> {
-    const record = await this.prisma.clinicalRecord.findUnique({
-      where: { id },
-      include: {
-        patient: { select: { id: true, person: true } },
-        area: { select: { name: true } },
-        therapist: { select: { person: true } },
-        diagnoses: {
-          orderBy: { recordedAt: 'desc' },
-          take: 1,
-          select: { status: true, text: true },
+    const readable = readableRecords(user);
+    const r =
+      readable &&
+      (await this.prisma.clinicalRecord.findFirst({
+        where: { id, ...readable },
+        include: {
+          patient: { select: { id: true, person: true } },
+          area: { select: { name: true } },
+          therapist: { select: { person: true } },
+          diagnoses: {
+            orderBy: { recordedAt: 'desc' },
+            take: 1,
+            select: { status: true, text: true },
+          },
+          _count: {
+            select: { evolutions: { where: { signatureId: { not: null } } } },
+          },
         },
-        _count: {
-          select: { evolutions: { where: { signatureId: { not: null } } } },
-        },
-      },
-    });
-    const allowed = this.canRead(user, record);
-    await this.logView(record, allowed, user, origin);
-    if (!allowed) throw this.denial(user, record);
-    // canRead() is false without a record.
-    const r = record!;
+      }));
+    if (!r) throw await this.deny(id, user, origin);
+    await this.logRead('clinical_record_viewed', r, user, origin);
     const [page, evolutionYears] = await Promise.all([
       this.evolutionsPage(r.id, {}),
       this.evolutionYears(r.id),
@@ -200,8 +201,9 @@ export class ClinicalRecordsService {
 
   /**
    * Evolutions of a record already open: "Ver más evoluciones" (HU-24,
-   * criterion 7) and the "Período" filter (criterion 4). Only a denied try
-   * is logged: the opening was logged by open().
+   * criterion 7) and the "Período" filter (criterion 4). It has clinical
+   * texts and can be called without open(), so it's logged too, with an
+   * action of its own to tell it from an opening.
    */
   async evolutions(
     id: string,
@@ -210,14 +212,14 @@ export class ClinicalRecordsService {
     origin: RequestOrigin,
     now = new Date(),
   ): Promise<EvolutionsPage> {
-    const record = await this.prisma.clinicalRecord.findUnique({
-      where: { id },
-      select: { id: true, therapistId: true, patientId: true },
-    });
-    if (!this.canRead(user, record)) {
-      await this.logView(record, false, user, origin);
-      throw this.denial(user, record);
-    }
+    const readable = readableRecords(user);
+    const record =
+      readable &&
+      (await this.prisma.clinicalRecord.findFirst({
+        where: { id, ...readable },
+        select: { id: true, patientId: true },
+      }));
+    if (!record) throw await this.deny(id, user, origin);
     if (query.after) {
       const cursor = await this.prisma.evolution.findFirst({
         where: {
@@ -229,42 +231,52 @@ export class ClinicalRecordsService {
       });
       if (!cursor) throw notFound();
     }
+    await this.logRead(
+      'clinical_record_evolutions_viewed',
+      record,
+      user,
+      origin,
+    );
     return this.evolutionsPage(id, query, now);
   }
 
-  private canRead(
-    user: SessionUser,
-    record: { therapistId: string } | null,
-  ): boolean {
-    const scope = recordScopeOf(user);
-    if (!record || !scope) return false;
-    return scope === 'all' || record.therapistId === user.id;
-  }
-
   /**
-   * Same answer for a record of someone else and one that doesn't exist,
-   * unless the viewer can see every record anyway.
+   * Logs a denied try and gives the error to throw. The answer is the same
+   * for a record of someone else and one that doesn't exist, unless the
+   * viewer can see every record anyway.
    */
-  private denial(user: SessionUser, record: object | null) {
-    return !record && recordScopeOf(user) === 'all'
-      ? notFound()
-      : recordForbidden();
-  }
-
-  private logView(
-    record: { id: string; patientId: string } | null,
-    allowed: boolean,
-    user: SessionUser,
-    origin: RequestOrigin,
-  ): Promise<void> {
-    return this.activityLog.recordBestEffort({
+  private async deny(id: string, user: SessionUser, origin: RequestOrigin) {
+    // Only the ids, for the activity log.
+    const record = await this.prisma.clinicalRecord.findUnique({
+      where: { id },
+      select: { id: true, patientId: true },
+    });
+    await this.activityLog.recordBestEffort({
       ...actorOf(user, origin),
       action: 'clinical_record_viewed',
       entity: 'clinical_record',
       entityId: record?.id,
       patientId: record?.patientId,
       clinicalRecordId: record?.id,
-      outcome: allowed ? 'success' : 'denied',
+      outcome: 'denied',
+    });
+    return recordScopeOf(user) === 'all' ? notFound() : recordForbidden();
+  }
+
+  private logRead(
+    action: 'clinical_record_viewed' | 'clinical_record_evolutions_viewed',
+    record: { id: string; patientId: string },
+    user: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<void> {
+    return this.activityLog.recordBestEffort({
+      ...actorOf(user, origin),
+      action,
+      entity: 'clinical_record',
+      entityId: record.id,
+      patientId: record.patientId,
+      clinicalRecordId: record.id,
+      outcome: 'success',
     });
   }
 

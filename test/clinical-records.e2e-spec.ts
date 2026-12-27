@@ -649,6 +649,20 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
       });
     });
 
+    it('reading evolutions without opening the record is logged too', async () => {
+      const where = {
+        action: 'clinical_record_evolutions_viewed',
+        clinicalRecordId: luciaRecord,
+        outcome: 'success' as const,
+      };
+      const before = await prisma.activityLog.count({ where });
+      await get(
+        `/clinical-records/${luciaRecord}/evolutions`,
+        therapist,
+      ).expect(200);
+      expect(await prisma.activityLog.count({ where })).toBe(before + 1);
+    });
+
     it('a signed evolution can’t be changed, not even from the database (criterion 9)', async () => {
       const evolution = await prisma.evolution.findFirstOrThrow({
         where: { clinicalRecordId: luciaRecord, signatureId: { not: null } },
@@ -673,6 +687,28 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
   });
 
   describe('rules kept by the database', () => {
+    it('nothing is physically deleted, drafts included (ADR-005)', async () => {
+      const draft = await prisma.evolution.findFirstOrThrow({
+        where: { clinicalRecordId: luciaRecord, signatureId: null },
+      });
+      const document = await prisma.document.findFirstOrThrow({
+        where: { patientId: lucia },
+      });
+      const blocked = /can.*t be changed/;
+      for (const [table, id] of [
+        ['evolution', draft.id],
+        ['document', document.id],
+        ['clinical_record', luciaRecord],
+        ['patient', lucia],
+      ] as const) {
+        await expect(
+          prisma.$executeRawUnsafe(
+            `DELETE FROM "${table}" WHERE "id" = '${id}'`,
+          ),
+        ).rejects.toThrow(blocked);
+      }
+    });
+
     it('one open record per patient and area (HU-57), closed ones apart', async () => {
       const again = (closed?: { on: string; reason: string }) =>
         createRecord(prisma, {
