@@ -12,6 +12,8 @@ import { EvolutionsController } from './evolutions.controller.js';
 import { EvolutionsService } from './evolutions.service.js';
 import { NewRecordsService } from './new-records.service.js';
 import { PatientsService } from './patients.service.js';
+import { ReadAccessController } from './read-access.controller.js';
+import { ReadAccessService } from './read-access.service.js';
 import { RecordAccessService } from './record-access.service.js';
 import { TreatmentController } from './treatment.controller.js';
 import { TreatmentService } from './treatment.service.js';
@@ -25,10 +27,12 @@ import { TreatmentService } from './treatment.service.js';
     ClinicalRecordsController,
     EvolutionsController,
     TreatmentController,
+    ReadAccessController,
   ],
   providers: [
     PatientsService,
     NewRecordsService,
+    ReadAccessService,
     ClinicalRecordsService,
     RecordAccessService,
     DraftsService,

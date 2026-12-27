@@ -36,6 +36,22 @@ export function daysBetween(day: string, today: string): number {
   return Math.round((Date.parse(today) - Date.parse(day)) / DAY_MS);
 }
 
+/**
+ * The same day of the next month, or its last one if it doesn't have it:
+ * from 31/01, 28/02 (HU-30, criterion 4). Both "YYYY-MM-DD".
+ */
+export function addMonth(day: string): string {
+  const [year, month, date] = day.split('-').map(Number) as [
+    number,
+    number,
+    number,
+  ];
+  // Months count from 0: `month` is the next one, and day 0 of the one
+  // after it is its last.
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return isoDay(new Date(Date.UTC(year, month, Math.min(date, last))));
+}
+
 /** Full years between a birth date and today, both "YYYY-MM-DD". */
 export function ageOn(birthDate: string, today: string): number {
   const [by, bm, bd] = birthDate.split('-').map(Number) as [

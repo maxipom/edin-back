@@ -14,10 +14,11 @@ import type {
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
+  accessExpired,
   actorOf,
+  canRead,
   manages,
   notFound,
-  readableRecords,
   recordForbidden,
   recordScopeOf,
   treats,
@@ -26,6 +27,8 @@ import { centerDay, isoDay } from './clinical-dates.js';
 import { shownName } from './clinical-names.js';
 import { DraftsService } from './drafts.service.js';
 import { type EvolutionPeriod, periodRange } from './evolution-period.js';
+import { ReadAccessService, type ReaderItem } from './read-access.service.js';
+import { notEnded, openableRecords } from './record-readers.js';
 
 /** Evolutions per load (HU-24, criterion 7). */
 export const EVOLUTIONS_PAGE_SIZE = 10;
@@ -124,6 +127,16 @@ export interface ClinicalRecordPage extends EvolutionsPage {
   canClose: boolean;
   /** "Reabrir tratamiento" (HU-59, criterion 1). */
   canReopen: boolean;
+  /**
+   * Set when they only read it, because Dirección let them: "Podés leerla
+   * hasta el [fecha]" (HU-30, criterion 5). Why it was closed isn't told:
+   * that's for Dirección and the treating therapist (HU-23).
+   */
+  readableUntil: string | null;
+  /** "Dar acceso a otro terapeuta" (HU-30, criterion 1). */
+  canGrantAccess: boolean;
+  /** Who else can read it now; empty for everyone but Dirección. */
+  readers: ReaderItem[];
   /** "Registro de actividad" (HU-32). */
   canViewActivity: boolean;
 }
@@ -210,6 +223,7 @@ export class ClinicalRecordsService {
     private readonly prisma: PrismaService,
     private readonly activityLog: ActivityLogService,
     private readonly drafts: DraftsService,
+    private readonly readAccess: ReadAccessService,
   ) {}
 
   /**
@@ -221,11 +235,11 @@ export class ClinicalRecordsService {
     user: SessionUser,
     origin: RequestOrigin,
   ): Promise<ClinicalRecordPage> {
-    const readable = readableRecords(user);
+    const openable = openableRecords(user);
     const r =
-      readable &&
+      openable &&
       (await this.prisma.clinicalRecord.findFirst({
-        where: { id, ...readable },
+        where: { id, ...openable },
         include: {
           patient: { select: { id: true, person: true } },
           area: { select: { name: true } },
@@ -242,6 +256,10 @@ export class ClinicalRecordsService {
               reopenedBy: { select: { person: true } },
             },
           },
+          accesses: {
+            where: { readerId: user.id, ...notEnded() },
+            select: { expiresOn: true },
+          },
           _count: {
             select: {
               evolutions: { where: { signatureId: { not: null } } },
@@ -254,12 +272,15 @@ export class ClinicalRecordsService {
     await this.logRead('clinical_record_viewed', r, user, origin);
     const treating = treats(user, r);
     const writes = treating && r.closedAt === null;
-    const [page, evolutionYears, draft, suggestedFormat] = await Promise.all([
-      this.evolutionsPage(r.id, {}),
-      this.evolutionYears(r.id),
-      writes ? this.drafts.current(r.id, user.id) : null,
-      writes ? this.drafts.suggestedFormat(r.id, user.id) : null,
-    ]);
+    const onlyReads = !canRead(user, r);
+    const [page, evolutionYears, draft, suggestedFormat, readers] =
+      await Promise.all([
+        this.evolutionsPage(r.id, {}),
+        this.evolutionYears(r.id),
+        writes ? this.drafts.current(r.id, user.id) : null,
+        writes ? this.drafts.suggestedFormat(r.id, user.id) : null,
+        manages(user) ? this.readAccess.readers(r) : [],
+      ]);
     const [lastClosure] = r.closures;
     const pastClosures = r.closures.flatMap((c): PastClosureView[] =>
       c.reopenedAt && c.reopenedBy
@@ -285,8 +306,11 @@ export class ClinicalRecordsService {
       therapistName: shownName(r.therapist.person),
       openedAt: isoDay(r.openedAt),
       closedAt: r.closedAt ? centerDay(r.closedAt) : null,
-      closure: r.closedAt && lastClosure ? toClosureView(lastClosure) : null,
-      pastClosures,
+      closure:
+        r.closedAt && lastClosure && !onlyReads
+          ? toClosureView(lastClosure)
+          : null,
+      pastClosures: onlyReads ? [] : pastClosures,
       reopenedAt: r.closedAt ? null : (pastClosures[0]?.reopenedAt ?? null),
       evolutionCount: r._count.evolutions,
       evolutionYears,
@@ -299,6 +323,10 @@ export class ClinicalRecordsService {
       canAddNote: r.closedAt ? can(PERMISSIONS.RECORDS_MANAGE) : treating,
       canClose: r.closedAt === null && (treating || manages(user)),
       canReopen: r.closedAt !== null && (treating || manages(user)),
+      readableUntil:
+        onlyReads && r.accesses[0] ? isoDay(r.accesses[0].expiresOn) : null,
+      canGrantAccess: manages(user),
+      readers,
       canViewActivity: can(PERMISSIONS.ACTIVITY_VIEW),
       ...page,
     };
@@ -317,11 +345,11 @@ export class ClinicalRecordsService {
     origin: RequestOrigin,
     now = new Date(),
   ): Promise<EvolutionsPage> {
-    const readable = readableRecords(user);
+    const openable = openableRecords(user);
     const record =
-      readable &&
+      openable &&
       (await this.prisma.clinicalRecord.findFirst({
-        where: { id, ...readable },
+        where: { id, ...openable },
         select: { id: true, patientId: true },
       }));
     if (!record) {
@@ -377,7 +405,9 @@ export class ClinicalRecordsService {
       clinicalRecordId: record?.id,
       outcome: 'denied',
     });
-    return recordScopeOf(user) === 'all' ? notFound() : recordForbidden();
+    if (recordScopeOf(user) === 'all') return notFound();
+    const expiredOn = await this.readAccess.expiredOn(id, user);
+    return expiredOn ? accessExpired(expiredOn) : recordForbidden();
   }
 
   private logRead(

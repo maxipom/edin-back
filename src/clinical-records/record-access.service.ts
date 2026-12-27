@@ -85,6 +85,7 @@ export class RecordAccessService {
     record: RecordRow | null,
     { user, origin, action }: Attempt,
     outcome: 'success' | 'denied',
+    details?: string,
   ): Promise<void> {
     await this.activityLog.recordBestEffort({
       ...actorOf(user, origin),
@@ -94,6 +95,7 @@ export class RecordAccessService {
       patientId: record?.patientId,
       clinicalRecordId: record?.id,
       outcome,
+      details,
     });
   }
 }

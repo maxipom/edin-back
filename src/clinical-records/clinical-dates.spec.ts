@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { ageOn, centerDay, daysBetween, latenessOf } from './clinical-dates.js';
+import {
+  addMonth,
+  ageOn,
+  centerDay,
+  daysBetween,
+  latenessOf,
+} from './clinical-dates.js';
 
 describe('centerDay', () => {
   it('uses the day in Buenos Aires, not in UTC', () => {
@@ -63,5 +69,17 @@ describe('latenessOf (HU-20, criterion 7)', () => {
     expect(
       latenessOf('2026-01-01', '2026-12-15', today, '2026-11-01'),
     ).toMatchObject({ daysWithoutEvolution: 1 });
+  });
+});
+
+describe('addMonth', () => {
+  it.each([
+    ['2026-12-27', '2027-01-27'],
+    ['2027-01-31', '2027-02-28'],
+    ['2028-01-31', '2028-02-29'],
+    ['2027-03-31', '2027-04-30'],
+    ['2026-02-28', '2026-03-28'],
+  ])('%s', (day, next) => {
+    expect(addMonth(day)).toBe(next);
   });
 });

@@ -86,6 +86,14 @@ export const patientForbidden = () =>
 export const recordForbidden = () =>
   new ForbiddenException({ statusCode: 403, code: 'RECORD_FORBIDDEN' });
 
+/** "Tu acceso a esta historia clínica venció el [fecha]." (HU-30). */
+export const accessExpired = (expiredOn: string) =>
+  new ForbiddenException({
+    statusCode: 403,
+    code: 'RECORD_ACCESS_EXPIRED',
+    expiredOn,
+  });
+
 /**
  * Why a record can't be opened, or changed: the same answer for a record of
  * someone else and one that doesn't exist, unless the viewer can see every

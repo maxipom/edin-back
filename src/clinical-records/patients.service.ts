@@ -24,6 +24,7 @@ import {
 import { ageOn, centerDay, isoDay, latenessOf } from './clinical-dates.js';
 import { shownName } from './clinical-names.js';
 import { patientFormIds } from './patient-forms.js';
+import { grantedRecords, notEnded } from './record-readers.js';
 
 /** A card of "Mis pacientes" (HU-20, criteria 5 to 9). */
 export interface MyPatientCard {
@@ -61,6 +62,14 @@ export interface RecordCard {
   hasDraft: boolean;
   /** The one in force; null: "a definir". */
   diagnosis: { status: DiagnosisStatus; text: string } | null;
+}
+
+/** A card of "Historias clínicas anteriores" (HU-30, criterion 5). */
+export interface PreviousRecordCard {
+  id: string;
+  area: string;
+  therapistName: string;
+  readableUntil: string;
 }
 
 /** A row of "Documentos" (HU-22, criterion 6). */
@@ -110,6 +119,8 @@ export interface PatientPage {
   /** "+ Abrir historia clínica" (HU-57): only Dirección. */
   canOpenRecord: boolean;
   clinicalRecords: RecordCard[];
+  /** Of other therapists, that Dirección let the viewer read. */
+  previousRecords: PreviousRecordCard[];
   documents: PatientDocumentRow[];
 }
 
@@ -322,12 +333,13 @@ export class PatientsService {
     const viewerTreats = patient.clinicalRecords.some(
       (r) => r.therapistId === user.id,
     );
-    const [documents, forms] = await Promise.all([
+    const [documents, forms, previousRecords] = await Promise.all([
       this.visibleDocuments(
         patient.id,
         scope === 'all' ? 'all' : patient.clinicalRecords.map((r) => r.areaId),
       ),
       patientFormIds(this.prisma, user, patient.id),
+      scope === 'all' ? [] : this.previousRecords(patient.id, user),
     ]);
     const today = centerDay(now);
     const clinicalRecords = patient.clinicalRecords
@@ -392,8 +404,35 @@ export class PatientsService {
       hasForm: forms.length > 0,
       canOpenRecord: manages(user),
       clinicalRecords,
+      previousRecords,
       documents,
     };
+  }
+
+  private async previousRecords(
+    patientId: string,
+    user: SessionUser,
+  ): Promise<PreviousRecordCard[]> {
+    const rows = await this.prisma.clinicalRecord.findMany({
+      where: { patientId, ...grantedRecords(user) },
+      select: {
+        id: true,
+        area: { select: { name: true } },
+        therapist: { select: { person: true } },
+        accesses: {
+          where: { readerId: user.id, ...notEnded() },
+          select: { expiresOn: true },
+        },
+      },
+    });
+    return rows
+      .map((r) => ({
+        id: r.id,
+        area: r.area.name,
+        therapistName: shownName(r.therapist.person),
+        readableUntil: isoDay(r.accesses[0]!.expiresOn),
+      }))
+      .sort((a, b) => a.area.localeCompare(b.area, 'es'));
   }
 
   /**

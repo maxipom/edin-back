@@ -12,6 +12,7 @@ import {
   requireOpen,
   type Tx,
 } from './record-access.service.js';
+import { endAccesses, wasLetRead } from './record-readers.js';
 
 /** A row of "Historial del diagnóstico" (HU-60, criterion 4). */
 export interface DiagnosisEntry {
@@ -40,7 +41,12 @@ export class TreatmentService {
     origin: RequestOrigin,
   ): Promise<DiagnosisEntry[]> {
     const attempt = { user, origin, action: 'diagnoses_viewed' };
-    await this.access.authorize(recordId, attempt, (r) => canRead(user, r));
+    const letRead = await wasLetRead(this.prisma, user, recordId);
+    await this.access.authorize(
+      recordId,
+      attempt,
+      (r) => letRead || canRead(user, r),
+    );
     const rows = await this.prisma.diagnosis.findMany({
       where: { clinicalRecordId: recordId },
       orderBy: { recordedAt: 'desc' },
@@ -165,6 +171,23 @@ export class TreatmentService {
           where: { id: recordId },
           data: { closedAt },
         });
+        // Without treating the patient, they don't read what others wrote
+        // either (HU-30, criterion 8).
+        const treatsElsewhere = await tx.clinicalRecord.count({
+          where: {
+            patientId: r.patientId,
+            therapistId: r.therapistId,
+            closedAt: null,
+          },
+        });
+        if (treatsElsewhere === 0) {
+          await endAccesses(
+            tx,
+            { readerId: r.therapistId, patientId: r.patientId },
+            'TREATMENT_CLOSED',
+            user.id,
+          );
+        }
         return r;
       },
     );
