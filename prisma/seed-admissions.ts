@@ -4,6 +4,7 @@
  * patient, to try "Ya tenemos datos de esta persona".
  * Idempotent: if there are admissions already, nothing is added.
  */
+import { insuranceLine } from '../src/admissions/known-person.js';
 import { centerDay } from '../src/clinical-records/clinical-dates.js';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
 import {
@@ -37,7 +38,8 @@ export async function seedPatientForms(prisma: PrismaClient) {
       clinicalRecords: { orderBy: { openedAt: 'asc' }, take: 1 },
     },
   });
-  for (const { id, person, contacts, clinicalRecords } of patients) {
+  for (const patient of patients) {
+    const { id, person, contacts, clinicalRecords } = patient;
     const contact = contacts[0];
     const record = clinicalRecords[0]!;
     // Noon in Buenos Aires: the day is the same there.
@@ -49,6 +51,7 @@ export async function seedPatientForms(prisma: PrismaClient) {
       BIRTH_DATE: person.birthDate?.toISOString().slice(0, 10),
       PHONE: person.phone,
       EMAIL: person.email,
+      HEALTH_INSURANCE: insuranceLine(patient),
       ADDRESS: person.address,
       CITY: person.city,
       CONTACT_NAME:
