@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   Prisma,
   QuestionField,
@@ -134,24 +135,32 @@ async function replaceContacts(
       ? { isEmergencyContact: false }
       : { isLegalGuardian: false },
   });
-  for (const [position, c] of readGroup(sections, answers, group).entries()) {
-    await tx.patientContact.create({
-      data: {
-        isEmergencyContact: emergency,
-        isLegalGuardian: !emergency,
-        position,
-        relationship: c.CONTACT_RELATIONSHIP ?? c.GUARDIAN_RELATIONSHIP ?? '',
-        patient: { connect: { id: patientId } },
-        person: {
-          create: {
-            ...contactName(c.CONTACT_NAME ?? c.GUARDIAN_NAME ?? ''),
-            phone: c.CONTACT_PHONE ?? c.GUARDIAN_PHONE ?? null,
-            address: c.CONTACT_ADDRESS ?? null,
-          },
-        },
-      },
-    });
-  }
+  // Written in two queries, however many they are: assigning a therapist
+  // does this inside a long transaction. The ids are made here because
+  // createMany() doesn't return them.
+  const people = readGroup(sections, answers, group).map((values) => ({
+    personId: randomUUID(),
+    values,
+  }));
+  if (people.length === 0) return;
+  await tx.person.createMany({
+    data: people.map(({ personId, values: c }) => ({
+      id: personId,
+      ...contactName(c.CONTACT_NAME ?? c.GUARDIAN_NAME ?? ''),
+      phone: c.CONTACT_PHONE ?? c.GUARDIAN_PHONE ?? null,
+      address: c.CONTACT_ADDRESS ?? null,
+    })),
+  });
+  await tx.patientContact.createMany({
+    data: people.map(({ personId, values: c }, position) => ({
+      patientId,
+      personId,
+      isEmergencyContact: emergency,
+      isLegalGuardian: !emergency,
+      position,
+      relationship: c.CONTACT_RELATIONSHIP ?? c.GUARDIAN_RELATIONSHIP ?? '',
+    })),
+  });
 }
 
 /** Person's column of each answer that is copied as it is. */
