@@ -73,7 +73,7 @@ export type SaveDraftInput = z.infer<typeof saveDraftSchema>;
  * Asked for only when the session came in with Google and hasn't typed it
  * yet (HU-26, criterion 9). Whether it's missing is SigningService's call.
  */
-const password = z.string({ error: 'INVALID' }).optional();
+export const password = z.string({ error: 'INVALID' }).optional();
 
 /** Body of POST …/drafts/:draftId/sign: signs that version, no other. */
 export const signDraftSchema = z.object({
@@ -97,7 +97,7 @@ export const newNoteSchema = z.object({
 export type NewNoteInput = z.infer<typeof newNoteSchema>;
 
 /** Free text of one or two lines: a diagnosis, a closing reason. */
-const shortText = cleanText.pipe(
+export const shortText = cleanText.pipe(
   z.string().trim().min(1, 'REQUIRED').max(300, 'TOO_LONG'),
 );
 

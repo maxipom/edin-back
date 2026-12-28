@@ -5,7 +5,6 @@ import {
 } from '../activity-log/activity-log.service.js';
 import type { SessionUser } from '../auth/session-user.js';
 import { shownFirstName } from '../common/person-name.js';
-import { PERMISSIONS } from '../auth/permissions.js';
 import type {
   DiagnosisStatus,
   Prisma,
@@ -20,10 +19,16 @@ import {
   readableRecords,
   type RecordScope,
   recordScopeOf,
+  viewsActivity,
 } from './clinical-access.js';
 import { ageOn, centerDay, isoDay, latenessOf } from './clinical-dates.js';
 import { shownName } from './clinical-names.js';
 import { patientFormIds } from './patient-forms.js';
+import {
+  issuesCopies,
+  type PendingCopy,
+  pendingCopyOf,
+} from '../copies/copy-request.js';
 import { grantedRecords, notEnded } from './record-readers.js';
 
 /** A card of "Mis pacientes" (HU-20, criteria 5 to 9). */
@@ -112,10 +117,14 @@ export interface PatientPage {
   scope: RecordScope;
   /** The viewer treats this patient: the breadcrumb goes to "Mis pacientes". */
   viewerTreats: boolean;
-  /** "Más acciones › Registro de actividad" (criterion 11, HU-32). */
+  /** "Ver cambios" (criterion 11, HU-32). */
   canViewActivity: boolean;
   /** "Ver ficha" (HU-16): there is one, and they may see it. */
   hasForm: boolean;
+  /** "Exportar historia clínica" (HU-29): only Dirección. */
+  canIssueCopy: boolean;
+  /** Someone asked for a copy; only told to who can issue it. */
+  copyRequest: PendingCopy | null;
   /** "+ Abrir historia clínica" (HU-57): only Dirección. */
   canOpenRecord: boolean;
   clinicalRecords: RecordCard[];
@@ -125,7 +134,7 @@ export interface PatientPage {
 }
 
 /** Last signed evolution of a record: the one that dates "Último registro". */
-const lastSignedEvolution = {
+export const lastSignedEvolution = {
   where: { signatureId: { not: null } },
   orderBy: { sessionDate: 'desc' },
   take: 1,
@@ -143,14 +152,14 @@ const draftCount = {
  * The latest closure: the reason if the record is closed, when it was
  * reopened if it's open again.
  */
-const lastClosure = {
+export const lastClosure = {
   orderBy: { closedAt: 'desc' },
   take: 1,
   select: { reason: true, reopenedAt: true },
 } satisfies Prisma.ClinicalRecord$closuresArgs;
 
 /** The day an open record was last reopened (HU-59). */
-const reopenedDay = (closures: { reopenedAt: Date | null }[]) =>
+export const reopenedDay = (closures: { reopenedAt: Date | null }[]) =>
   closures[0]?.reopenedAt ? centerDay(closures[0].reopenedAt) : null;
 
 @Injectable()
@@ -333,13 +342,15 @@ export class PatientsService {
     const viewerTreats = patient.clinicalRecords.some(
       (r) => r.therapistId === user.id,
     );
-    const [documents, forms, previousRecords] = await Promise.all([
+    const canIssueCopy = issuesCopies(user);
+    const [documents, forms, previousRecords, copyRequest] = await Promise.all([
       this.visibleDocuments(
         patient.id,
         scope === 'all' ? 'all' : patient.clinicalRecords.map((r) => r.areaId),
       ),
       patientFormIds(this.prisma, user, patient.id),
       scope === 'all' ? [] : this.previousRecords(patient.id, user),
+      canIssueCopy ? pendingCopyOf(this.prisma, patient.id) : null,
     ]);
     const today = centerDay(now);
     const clinicalRecords = patient.clinicalRecords
@@ -400,8 +411,10 @@ export class PatientsService {
         : null,
       scope,
       viewerTreats,
-      canViewActivity: user.permissions.includes(PERMISSIONS.ACTIVITY_VIEW),
+      canViewActivity: viewsActivity(user),
       hasForm: forms.length > 0,
+      canIssueCopy,
+      copyRequest,
       canOpenRecord: manages(user),
       clinicalRecords,
       previousRecords,

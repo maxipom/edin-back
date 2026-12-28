@@ -291,3 +291,29 @@ export async function seedClinicalRecords(prisma: PrismaClient) {
   }
   console.log('✔ patients and clinical records (terapeuta@edin.test)');
 }
+
+/**
+ * A therapist asked for a copy of Lucía's record (HU-28): the warning
+ * Dirección gets. Apart, so a database that already has patients gets it.
+ */
+export async function seedCopyRequest(prisma: PrismaClient) {
+  const record = await prisma.clinicalRecord.findFirst({
+    where: {
+      therapist: { email: THERAPIST_EMAIL },
+      patient: { person: { nationalId: '30123456' } },
+      copyRequests: { none: {} },
+    },
+  });
+  if (!record) return;
+  await prisma.copyRequest.create({
+    data: {
+      patientId: record.patientId,
+      clinicalRecordId: record.id,
+      requestedById: record.therapistId,
+      requester: 'PATIENT',
+      askedAt: new Date(Date.now() - 5 * 60 * 60_000),
+      reason: 'La necesita para presentar en la obra social.',
+    },
+  });
+  console.log('✔ pending copy request (Lucía Paredes)');
+}

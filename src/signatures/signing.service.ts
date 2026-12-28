@@ -27,11 +27,12 @@ export const MAX_SIGNING_ATTEMPTS = 5;
  * In what capacity they sign: decides which of their roles is printed on
  * the signature when they have several.
  */
-export type SignAs = 'therapist' | 'direction';
+export type SignAs = 'therapist' | 'direction' | 'copies';
 
 const CAPACITY: Record<SignAs, { key: RoleKey; permission: PermissionCode }> = {
   therapist: { key: 'THERAPIST', permission: 'RECORDS_TREAT' },
   direction: { key: 'DIRECTION', permission: 'RECORDS_MANAGE' },
+  copies: { key: 'DIRECTION', permission: 'RECORDS_COPY_ISSUE' },
 };
 
 /** What "Confirmá tu firma" shows before signing (HU-26, criteria 1 and 9). */
@@ -177,7 +178,8 @@ export class SigningService {
    * Writes the signature. `tx` is the transaction of what is being signed,
    * and the caller logs it there too: the three are saved together or not
    * at all. Name, role and license are copied: a later change doesn't alter
-   * what was signed (criterion 6).
+   * what was signed (criterion 6). `signedAt`: only for what already prints
+   * it, as the PDF of a copy (HU-29).
    */
   async sign(
     tx: Prisma.TransactionClient,
@@ -186,6 +188,7 @@ export class SigningService {
     proof: SigningProof,
     contentHash: string,
     origin: RequestOrigin,
+    signedAt = new Date(),
   ): Promise<Signature> {
     const { name, role, licenseNumber } = await this.identity(
       tx,
@@ -201,7 +204,7 @@ export class SigningService {
         method: proof.method,
         passwordVerifiedAt: proof.passwordVerifiedAt,
         // The server's clock, never the browser's.
-        signedAt: new Date(),
+        signedAt,
         ip: origin.ip ?? null,
         userAgent: origin.userAgent ?? null,
         contentHash,

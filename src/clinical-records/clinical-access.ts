@@ -55,6 +55,15 @@ export function manages(user: SessionUser): boolean {
 }
 
 /**
+ * "Ver cambios" (HU-32). It tells everything of a patient, so it also takes
+ * seeing every record: with only their own ones, it would tell a therapist
+ * who else treats the patient.
+ */
+export const viewsActivity = (user: SessionUser) =>
+  user.permissions.includes(PERMISSIONS.ACTIVITY_VIEW) &&
+  recordScopeOf(user) === 'all';
+
+/**
  * The records the viewer may read, to put in the query itself: what isn't
  * loaded can't leak. Null when they can't read any.
  */

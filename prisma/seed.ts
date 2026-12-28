@@ -15,7 +15,7 @@ import {
   type UserStatus,
 } from '../src/generated/prisma/client.js';
 import { seedAdmissions, seedPatientForms } from './seed-admissions.js';
-import { seedClinicalRecords } from './seed-clinical.js';
+import { seedClinicalRecords, seedCopyRequest } from './seed-clinical.js';
 
 if (process.env['NODE_ENV'] === 'production') {
   throw new Error('The test seed must not run in production.');
@@ -145,6 +145,7 @@ async function main() {
     console.log(`✔ ${u.email} (${u.status.toLowerCase()})`);
   }
   await seedClinicalRecords(prisma);
+  await seedCopyRequest(prisma);
   await seedAdmissions(prisma);
   await seedPatientForms(prisma);
   console.log(`Test users' password: ${PASSWORD}`);
