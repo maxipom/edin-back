@@ -105,6 +105,8 @@ export const shortText = cleanText.pipe(
 export const diagnosisSchema = z.object({
   status: z.enum(DiagnosisStatus, 'REQUIRED'),
   text: shortText,
+  /** "Corregir": the one in force, if it was loaded wrong. */
+  correctsId: z.uuid('INVALID').optional(),
 });
 export type DiagnosisInput = z.infer<typeof diagnosisSchema>;
 

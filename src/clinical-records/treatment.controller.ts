@@ -40,8 +40,9 @@ export class TreatmentController {
   }
 
   /**
-   * POST …/diagnoses { status, text } → 204. 400 VALIDATION { fields.text:
-   * REQUIRED | TOO_LONG | UNCHANGED } · 409 RECORD_CLOSED.
+   * POST …/diagnoses { status, text, correctsId? } → 204. 400 VALIDATION {
+   * fields.text: REQUIRED | TOO_LONG | UNCHANGED } · 409 RECORD_CLOSED |
+   * DIAGNOSIS_CHANGED: the one to correct is no longer the one in force.
    */
   @Post('diagnoses')
   @HttpCode(204)

@@ -23,6 +23,8 @@ export interface DiagnosisEntry {
   /** Their license when they recorded it. */
   licenseNumber: string | null;
   recordedAt: string;
+  /** Another one corrected it: "Error" (criterion 6). */
+  wrong: boolean;
 }
 
 /** The course of the treatment: diagnosis (HU-60) and closing (HU-23) and
@@ -50,7 +52,10 @@ export class TreatmentService {
     const rows = await this.prisma.diagnosis.findMany({
       where: { clinicalRecordId: recordId },
       orderBy: { recordedAt: 'desc' },
-      include: { recordedBy: { select: { person: true } } },
+      include: {
+        recordedBy: { select: { person: true } },
+        correctedBy: { select: { id: true } },
+      },
     });
     return rows.map((d) => ({
       id: d.id,
@@ -59,12 +64,14 @@ export class TreatmentService {
       recordedByName: shownName(d.recordedBy.person),
       licenseNumber: d.licenseNumber,
       recordedAt: d.recordedAt.toISOString(),
+      wrong: d.correctedBy !== null,
     }));
   }
 
   /**
    * Records or updates the diagnosis (HU-60): always a new row, so the
-   * history keeps every one. It isn't signed (Maxi, 26/12/2026).
+   * history keeps every one. It isn't signed (Maxi, 26/12/2026). With
+   * `correctsId`, the previous one was a mistake and stays marked so.
    */
   async recordDiagnosis(
     recordId: string,
@@ -72,7 +79,10 @@ export class TreatmentService {
     user: SessionUser,
     origin: RequestOrigin,
   ): Promise<void> {
-    const attempt = { user, origin, action: 'diagnosis_recorded' };
+    const action = input.correctsId
+      ? 'diagnosis_corrected'
+      : 'diagnosis_recorded';
+    const attempt = { user, origin, action };
     const record = await this.access.change(
       recordId,
       attempt,
@@ -83,6 +93,10 @@ export class TreatmentService {
           where: { clinicalRecordId: recordId },
           orderBy: { recordedAt: 'desc' },
         });
+        // Someone changed it in another tab: they'd correct another one.
+        if (input.correctsId && input.correctsId !== current?.id) {
+          throw conflict('DIAGNOSIS_CHANGED');
+        }
         if (current?.status === input.status && current.text === input.text) {
           throw new BadRequestException({
             statusCode: 400,
