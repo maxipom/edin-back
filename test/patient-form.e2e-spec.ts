@@ -471,6 +471,76 @@ describe('Ficha del paciente (e2e)', () => {
     expect((await formOf(first.patientId, director)).forms).toHaveLength(2);
   });
 
+  it('the guardian is the contact, then someone else: in the patient and in their other form', async () => {
+    const dni = uniqueDni();
+    const child = await patientOf({
+      form: 'CHILD',
+      values: {
+        NATIONAL_ID: dni,
+        GUARDIAN_IS_CONTACT: 'true',
+        CONTACT_NAME: [],
+        CONTACT_RELATIONSHIP: [],
+        CONTACT_PHONE: [],
+        CONTACT_ADDRESS: [],
+      },
+    });
+    // The adult form doesn't ask who the guardian is.
+    const { id } = await prepare({ values: { NATIONAL_ID: dni } });
+    await prisma.admission.update({
+      where: { id },
+      data: { personConfirmed: true },
+    });
+    await admissions
+      .post(`/admissions/${id}/assign`, {
+        areaId: areas.education,
+        therapistId: bruno.userId,
+      })
+      .expect(204);
+    const contact = async () =>
+      (
+        (await therapist.get(`/patients/${child.patientId}`))
+          .body as PatientPage
+      ).emergencyContact;
+    const adult = async (field: QuestionField) =>
+      valueIn((await formOf(child.patientId, other)).sections, field);
+
+    // Theirs again, and with another phone.
+    const same = await save(child, {
+      GUARDIAN_IS_CONTACT: 'true',
+      GUARDIAN_PHONE: '11 4444-4444',
+    });
+    expect(same.status).toBe(200);
+    expect(await contact()).toEqual({
+      name: 'Marta Paredes',
+      relationship: 'madre',
+      phone: '11 4444-4444',
+    });
+    expect(await adult('CONTACT_PHONE')).toBe('11 4444-4444');
+
+    const another = await save(child, {
+      GUARDIAN_IS_CONTACT: null,
+      CONTACT_NAME: 'Raúl Ficha',
+      CONTACT_RELATIONSHIP: 'tío',
+      CONTACT_PHONE: '11 3333-3333',
+    });
+    expect(another.status).toBe(200);
+    expect(await contact()).toEqual({
+      name: 'Raúl Ficha',
+      relationship: 'tío',
+      phone: '11 3333-3333',
+    });
+    expect(await adult('CONTACT_NAME')).toBe('Raúl Ficha');
+    const active = await prisma.patientContact.findMany({
+      where: { patientId: child.patientId, active: true },
+      include: { person: true },
+      orderBy: { person: { firstName: 'asc' } },
+    });
+    expect(active.map((c) => [c.person.firstName, c.isLegalGuardian])).toEqual([
+      ['Marta', true],
+      ['Raúl', false],
+    ]);
+  });
+
   it('two people in the same section keep both changes', async () => {
     const p = await patientOf();
     const [a, b] = await Promise.all([
