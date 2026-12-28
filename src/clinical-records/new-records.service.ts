@@ -27,6 +27,8 @@ import type { Tx } from './record-access.service.js';
 export interface RecordOption extends AreaTherapists {
   /** "Ya tiene una historia clínica abierta en [área] con [terapeuta]." */
   openRecord: { id: string; therapistName: string } | null;
+  /** The last one closed in the area, to offer reopening it (HU-59). */
+  closedRecord: { id: string; therapistName: string; closedOn: string } | null;
 }
 
 /**
@@ -47,23 +49,34 @@ export class NewRecordsService {
     origin: RequestOrigin,
   ): Promise<RecordOption[]> {
     await this.authorize(patientId, user, origin);
-    const [areas, open] = await Promise.all([
+    const [areas, records] = await Promise.all([
       areasWithTherapists(this.prisma),
       this.prisma.clinicalRecord.findMany({
-        where: { patientId, closedAt: null },
+        where: { patientId },
+        orderBy: { closedAt: 'desc' },
         select: {
           id: true,
           areaId: true,
+          closedAt: true,
           therapist: { select: { person: true } },
         },
       }),
     ]);
     return areas.map((area) => {
-      const record = open.find((r) => r.areaId === area.id);
+      const inArea = records.filter((r) => r.areaId === area.id);
+      const record = inArea.find((r) => !r.closedAt);
+      const closed = inArea.find((r) => r.closedAt);
       return {
         ...area,
         openRecord: record
           ? { id: record.id, therapistName: shownName(record.therapist.person) }
+          : null,
+        closedRecord: closed?.closedAt
+          ? {
+              id: closed.id,
+              therapistName: shownName(closed.therapist.person),
+              closedOn: centerDay(closed.closedAt),
+            }
           : null,
       };
     });
