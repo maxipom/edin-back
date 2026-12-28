@@ -124,7 +124,7 @@ export class AdmissionsController {
   /**
    * PUT /admissions/:id/sections/:sectionId → { admission, duplicate }.
    * 400 VALIDATION { fields: { "<questionId>:<entry>": code } } ·
-   * 409 KNOWN_PERSON { name, nationalId, previousAdmissionId }: nothing is
+   * 409 KNOWN_PERSON { name, nationalId, previousAdmission }: nothing is
    * saved; the same request with `useKnownPerson` fills the blanks (HU-62).
    */
   @Put(':id/sections/:sectionId')
