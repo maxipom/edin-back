@@ -115,6 +115,8 @@ model User {
   recordAccesses        RecordAccess[]          @relation("AccessReader")
   accessesGranted       RecordAccess[]          @relation("AccessGrantedBy")
   accessesEnded         RecordAccess[]          @relation("AccessEndedBy")
+  copiesRequested       CopyRequest[]           @relation("CopyRequestedBy")
+  copyRequestsResolved  CopyRequest[]           @relation("CopyResolvedBy")
 
   // "user" is a reserved word in PostgreSQL (`SELECT * FROM user` returns
   // the current DB user), so the table is called app_user.
@@ -390,6 +392,8 @@ model Patient {
   documents       Document[]
   activities      ActivityLog[]
   admissions      Admission[]
+  copyRequests    CopyRequest[]
+  issuedCopies    IssuedCopy[]
 
   @@map("patient")
 }
@@ -434,16 +438,17 @@ model ClinicalRecord {
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime  @updatedAt @map("updated_at")
 
-  patient    Patient                 @relation(fields: [patientId], references: [id])
-  therapist  User                    @relation(fields: [therapistId], references: [id])
-  area       Area                    @relation(fields: [areaId], references: [id])
-  evolutions Evolution[]
-  closures   ClinicalRecordClosure[]
-  diagnoses  Diagnosis[]
-  activities ActivityLog[]
-  accesses   RecordAccess[]
+  patient      Patient                 @relation(fields: [patientId], references: [id])
+  therapist    User                    @relation(fields: [therapistId], references: [id])
+  area         Area                    @relation(fields: [areaId], references: [id])
+  evolutions   Evolution[]
+  closures     ClinicalRecordClosure[]
+  diagnoses    Diagnosis[]
+  activities   ActivityLog[]
+  accesses     RecordAccess[]
+  copyRequests CopyRequest[]
   /// The admission that opened it; null if it was opened without one (HU-57).
-  admission  Admission?
+  admission    Admission?
 
   @@index([therapistId])
   @@index([patientId])
@@ -649,6 +654,7 @@ model Signature {
   document          Document?          @relation(fields: [documentId], references: [id])
   evolution         Evolution?
   clarificationNote ClarificationNote?
+  issuedCopy        IssuedCopy?
 
   @@index([documentId])
   @@map("signature")
@@ -972,13 +978,16 @@ model ActivityLog {
   /// masked as "ma***@gmail.com").
   details          String?
 
-  actor          Person?         @relation(fields: [actorId], references: [id])
-  patient        Patient?        @relation(fields: [patientId], references: [id])
-  clinicalRecord ClinicalRecord? @relation(fields: [clinicalRecordId], references: [id])
+  actor          Person?          @relation(fields: [actorId], references: [id])
+  patient        Patient?         @relation(fields: [patientId], references: [id])
+  clinicalRecord ClinicalRecord?  @relation(fields: [clinicalRecordId], references: [id])
+  changes        ActivityChange[]
 
   @@index([actorId, occurredAt])
   @@index([patientId, occurredAt])
   @@index([clinicalRecordId, occurredAt])
+  /// An admission has no patient until it's assigned: found by its id.
+  @@index([entityId, occurredAt])
   @@map("activity_log")
 }
 
@@ -1003,4 +1012,96 @@ model PasswordReset {
 
   @@index([userId])
   @@map("password_reset")
+}
+
+/// Personal data changed in an event of the activity log (HU-32, criterion
+/// 5): "Celular: 11 5555-1234 → 11 5555-9999". Only who the person is and
+/// how to reach them; never clinical answers. Append-only, as the log.
+model ActivityChange {
+  id         String  @id @default(uuid()) @db.Uuid
+  activityId String  @map("activity_id") @db.Uuid
+  position   Int
+  /// As the form called it at that moment.
+  label      String
+  before     String?
+  after      String?
+
+  activity ActivityLog @relation(fields: [activityId], references: [id])
+
+  @@unique([activityId, position])
+  @@map("activity_change")
+}
+
+/// Who asks for a copy of the clinical record (HU-28, criterion 2).
+enum CopyRequester {
+  PATIENT
+  LEGAL_GUARDIAN
+  COURT
+  OTHER
+}
+
+enum CopyRequestStatus {
+  PENDING
+  /// The copy was generated.
+  ISSUED
+  /// By the therapist who sent it.
+  CANCELLED
+  /// By Dirección.
+  DISCARDED
+}
+
+/// "Solicitar copia" (HU-28): a therapist tells Dirección that someone wants
+/// a copy. One pending per patient (partial index in the migration).
+model CopyRequest {
+  id               String            @id @default(uuid()) @db.Uuid
+  patientId        String            @map("patient_id") @db.Uuid
+  /// Where it was asked from; the copy always has every record.
+  clinicalRecordId String            @map("clinical_record_id") @db.Uuid
+  requestedById    String            @map("requested_by_id") @db.Uuid
+  requester        CopyRequester
+  /// When they asked the center: the 48 hours of the law count from here.
+  askedAt          DateTime          @map("asked_at")
+  reason           String
+  status           CopyRequestStatus @default(PENDING)
+  createdAt        DateTime          @default(now()) @map("created_at")
+  resolvedAt       DateTime?         @map("resolved_at")
+  resolvedById     String?           @map("resolved_by_id") @db.Uuid
+
+  patient        Patient        @relation(fields: [patientId], references: [id])
+  clinicalRecord ClinicalRecord @relation(fields: [clinicalRecordId], references: [id])
+  requestedBy    User           @relation("CopyRequestedBy", fields: [requestedById], references: [id])
+  resolvedBy     User?          @relation("CopyResolvedBy", fields: [resolvedById], references: [id])
+  issuedCopy     IssuedCopy?
+
+  @@index([patientId])
+  @@index([clinicalRecordId])
+  @@map("copy_request")
+}
+
+/// A copy that was generated (HU-29, criterion 10). The PDF isn't stored:
+/// `sha256` proves whether a file is the one EDIN made. Who and when is in
+/// the signature.
+model IssuedCopy {
+  id                String        @id @default(uuid()) @db.Uuid
+  /// "HC-2026-0014", printed on every page.
+  number            Int           @unique @default(autoincrement())
+  patientId         String        @map("patient_id") @db.Uuid
+  /// Null when nobody had sent a request through EDIN.
+  copyRequestId     String?       @unique @map("copy_request_id") @db.Uuid
+  requester         CopyRequester
+  askedAt           DateTime      @map("asked_at")
+  reason            String
+  /// "Vi la autorización escrita del paciente": always true for OTHER.
+  authorizationSeen Boolean       @default(false) @map("authorization_seen")
+  pages             Int
+  sha256            String
+  signatureId       String        @unique @map("signature_id") @db.Uuid
+  issuedAt          DateTime      @map("issued_at")
+
+  patient     Patient      @relation(fields: [patientId], references: [id])
+  copyRequest CopyRequest? @relation(fields: [copyRequestId], references: [id])
+  signature   Signature    @relation(fields: [signatureId], references: [id])
+
+  @@index([patientId])
+  @@map("issued_copy")
 }
