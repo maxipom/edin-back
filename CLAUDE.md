@@ -60,6 +60,19 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - Una sección agregada después de asignar la ven solo quien la creó y Dirección: ningún error ni conteo puede delatarla.
 - Datos de prueba: `prisma/admission-fixtures.ts`.
 
+## Copias (`src/copies/`)
+
+- Pedido (HU-28, `copy-requests.service.ts`): uno pendiente por paciente (índice parcial). Quien trata recibe siempre el mismo 409 `COPY_PENDING`, sin decir de quién es el otro. Estados: `PENDING`, `ISSUED`, `CANCELLED`, `DISCARDED`; uno respondido no cambia más (trigger).
+- Generar (HU-29, `copies.service.ts`): el PDF se arma antes de la transacción; firma, copia, pedido y registro se guardan juntos. El archivo no se guarda: queda su SHA-256, que es lo que se firma.
+- `copy-document.service.ts` junta los datos; `copy-pdf.ts` decide qué va en cada página; `pdf-writer.ts` escribe sobre pdfkit y corta los renglones (mezcla fuentes, emoji incluidos). `markdown.ts` lee lo mismo que `src/lib/markdown.ts` del front: si allá se suma un formato, acá también.
+- Las fuentes y el logo están en `src/copies/assets/` y `nest-cli.json` los copia a `dist`.
+
+## Registro general y actividad
+
+- `src/patient-registry/` (HU-21): pide `patients.registry` **y** `records.view_all`. Cada persona está en una sola pestaña; las reglas y el orden, sin base de datos, en `registry-list.ts`.
+- `src/patient-activity/` (HU-32): una acción nueva sobre un paciente se suma a `activity-kinds.ts` y a `src/lib/activity.ts` del front, o no se ve. Las aperturas seguidas se juntan al leer; la tabla guarda cada una.
+- `activity_log` y `activity_change` no se editan ni se borran (trigger). Valor anterior y nuevo solo para datos personales (`personal-changes.ts`), nunca para respuestas clínicas.
+
 ## Comandos
 
 - `npm run db:up` → Postgres local (docker-compose).
