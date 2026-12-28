@@ -11,7 +11,6 @@ import { admissionAge, admissionName, oneLine } from './admission-form.js';
 import {
   type AdmissionSort,
   type AdmissionTab,
-  PAGE_SIZE,
   type SearchInput,
 } from './admissions.schemas.js';
 import { REGISTERS_ADMISSIONS } from './admissions.service.js';
@@ -28,8 +27,8 @@ export interface AdmissionRow {
   reason: string | null;
   inChargeName: string;
   ready: boolean;
-  completedSections: number;
-  totalSections: number;
+  /** "Falta 1 dato"; 0 when it's ready. */
+  missingValues: number;
   /** Tab "Iniciaron tratamiento". */
   started: {
     therapistName: string;
@@ -60,7 +59,7 @@ export interface PersonOption {
 
 /** For the filters and "Nueva admisión". */
 export interface AdmissionOptions {
-  /** The center's day, "YYYY-MM-DD": the date of a new one. */
+  /** The center's day, "YYYY-MM-DD": tells the age while creating one. */
   today: string;
   /** Who's asking: in charge unless they choose someone else. */
   me: string;
@@ -128,12 +127,13 @@ export class AdmissionsListService {
       STARTED: started,
       CLOSED: closed,
     };
-    const page = shownPage(input.page, PAGE_SIZE, counts[input.tab]);
+    const { pageSize } = input;
+    const page = shownPage(input.page, pageSize, counts[input.tab]);
     const found = await this.prisma.admission.findMany({
       where: { AND: [filters, IN_TAB[input.tab]] },
       orderBy: ORDER[input.tab][input.sort],
-      skip: (page - 1) * PAGE_SIZE,
-      take: PAGE_SIZE,
+      skip: (page - 1) * pageSize,
+      take: pageSize,
       include: {
         template: { select: { form: true } },
         inCharge: { select: { person: true } },
@@ -159,7 +159,7 @@ export class AdmissionsListService {
       counts,
       totals: { inProgress: allInProgress, ready },
       page,
-      pageSize: PAGE_SIZE,
+      pageSize,
       rows: found.map((a): AdmissionRow => {
         const record = a.clinicalRecord;
         const closure = a.closures[0];
@@ -173,8 +173,7 @@ export class AdmissionsListService {
           reason: reasons.get(a.id) ?? null,
           inChargeName: shownName(a.inCharge.person),
           ready: a.ready,
-          completedSections: a.completedSections,
-          totalSections: a.totalSections,
+          missingValues: a.missingValues,
           started:
             a.assignedAt && record
               ? {

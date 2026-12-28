@@ -10,6 +10,7 @@ import {
   type AnswerValue,
   Answers,
   FORM_SECTIONS,
+  guardianIsContact,
   MAX_ENTRIES,
   type Section,
   valueOf,
@@ -23,8 +24,8 @@ import {
 export interface KnownPerson {
   name: string;
   nationalId: string;
-  /** Closed without starting: "Ver admisión anterior". */
-  previousAdmissionId: string | null;
+  /** Closed without starting: "Retomar admisión" (criterion 8). */
+  previousAdmission: { id: string; admittedOn: string } | null;
 }
 
 /** Another admission in progress with that DNI. */
@@ -53,6 +54,7 @@ export const PERSON_FIELDS = [
   'HEALTH_INSURANCE',
   'ADDRESS',
   'CITY',
+  'PROVINCE',
 ] as const satisfies QuestionField[];
 
 export const GROUP_FIELDS = {
@@ -62,7 +64,12 @@ export const GROUP_FIELDS = {
     'CONTACT_PHONE',
     'CONTACT_ADDRESS',
   ],
-  LEGAL_GUARDIAN: ['GUARDIAN_NAME', 'GUARDIAN_RELATIONSHIP', 'GUARDIAN_PHONE'],
+  LEGAL_GUARDIAN: [
+    'GUARDIAN_NAME',
+    'GUARDIAN_RELATIONSHIP',
+    'GUARDIAN_PHONE',
+    'GUARDIAN_NATIONAL_ID',
+  ],
 } as const satisfies Record<QuestionGroup, QuestionField[]>;
 
 export async function findDuplicate(
@@ -148,6 +155,7 @@ export async function findKnownPerson(
       HEALTH_INSURANCE: person.patient && insuranceLine(person.patient),
       ADDRESS: person.address,
       CITY: person.city,
+      PROVINCE: person.province,
     };
     for (const contact of person.patient?.contacts ?? []) {
       const name = `${contact.person.firstName} ${contact.person.lastName}`;
@@ -183,9 +191,37 @@ export async function findKnownPerson(
   return {
     name: person ? shownName(person) : admissionName(previous!),
     nationalId,
-    previousAdmissionId: previous?.id ?? null,
+    previousAdmission: previous && {
+      id: previous.id,
+      admittedOn: isoDay(previous.admittedOn),
+    },
     data,
   };
+}
+
+/** The guardian's answer that says the same as a contact's. */
+const OF_GUARDIAN = {
+  CONTACT_NAME: 'GUARDIAN_NAME',
+  CONTACT_RELATIONSHIP: 'GUARDIAN_RELATIONSHIP',
+  CONTACT_PHONE: 'GUARDIAN_PHONE',
+} as const satisfies Values;
+
+/**
+ * An answer about the person or their people. If the guardian is also the
+ * emergency contact, that's who the contact is.
+ */
+export function personalValue(
+  sections: readonly Section[],
+  answers: Answers,
+  field: QuestionField,
+  entry = 0,
+): string | null {
+  const isContact = GROUP_FIELDS.EMERGENCY_CONTACT.some((f) => f === field);
+  if (!isContact || !guardianIsContact(sections, answers)) {
+    return valueOf(sections, answers, field, entry);
+  }
+  const same = OF_GUARDIAN[field as keyof typeof OF_GUARDIAN];
+  return same && entry === 0 ? valueOf(sections, answers, same) : null;
 }
 
 /** The people of a group, in order, without the blank ones. */
@@ -197,7 +233,7 @@ export function readGroup(
   return Array.from({ length: MAX_ENTRIES[group] }, (_, entry) => {
     const values: Values = {};
     for (const field of GROUP_FIELDS[group]) {
-      values[field] = valueOf(sections, answers, field, entry);
+      values[field] = personalValue(sections, answers, field, entry);
     }
     return values;
   }).filter((values) => Object.values(values).some((v) => v !== null));
@@ -232,6 +268,16 @@ export function fillBlanks(
         }
       }
     });
+  }
+  // It starts ticked, but EDIN knows of another contact.
+  const brought = new Answers(filled);
+  const contact = valueOf(sections, brought, 'CONTACT_NAME');
+  const guardian =
+    valueOf(sections, answers, 'GUARDIAN_NAME') ??
+    valueOf(sections, brought, 'GUARDIAN_NAME');
+  const same = questions.find((q) => q.field === 'GUARDIAN_IS_CONTACT');
+  if (same && contact && contact !== guardian) {
+    filled.push({ questionId: same.id, entry: 0, value: null });
   }
   return filled;
 }

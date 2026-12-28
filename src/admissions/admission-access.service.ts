@@ -108,16 +108,19 @@ export class AdmissionAccessService {
     db: Tx = this.prisma,
     { latest = false } = {},
   ) {
-    const rows: AnswerValue[] = await db.admissionAnswer.findMany({
-      where: {
-        admissionId: admission.id,
-        ...(admission.assignedAt && !latest
-          ? { answeredAt: { lte: admission.assignedAt } }
-          : {}),
-      },
-      orderBy: { answeredAt: 'asc' },
-      select: { questionId: true, entry: true, value: true },
-    });
+    const photo =
+      admission.assignedAt && !latest
+        ? Prisma.sql`AND answered_at <= (
+            SELECT assigned_at FROM admission WHERE id = ${admission.id}::uuid)`
+        : Prisma.empty;
+    // Only the one in force of each question: with autosave, a long text
+    // leaves a row at every pause.
+    const rows = await db.$queryRaw<AnswerValue[]>`
+      SELECT DISTINCT ON (question_id, entry)
+        question_id AS "questionId", entry, value
+      FROM admission_answer
+      WHERE admission_id = ${admission.id}::uuid ${photo}
+      ORDER BY question_id, entry, answered_at DESC`;
     return new Answers(rows);
   }
 

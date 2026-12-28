@@ -35,7 +35,7 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 
 - Quién ve qué: `clinical-access.ts`. `records.view_all` (Dirección) ve todo; `records.treat` solo las historias que tiene a cargo. El filtro va en la consulta, no después: lo que no se trae no se puede filtrar mal.
 - `Document.areaId` vacío = documento general del paciente. Al crear uno de un área, guardarla siempre: sin área lo ven todos sus terapeutas.
-- Estado de una historia: `clinical_record.closed_at`. Se escribe en la misma transacción que su fila en `clinical_record_closure` (motivo, quién, reapertura). El diagnóstico vigente es la última fila de `diagnosis`.
+- Estado de una historia: `clinical_record.closed_at`. Se escribe en la misma transacción que su fila en `clinical_record_closure` (motivo, quién, reapertura). El diagnóstico vigente es la última fila de `diagnosis`; si corrige a otro cargado mal, lo dice en `corrects_id` y el anterior se muestra con "Error".
 - Reglas que cuida la base (índices parciales y triggers, solo en la migración): una historia abierta por paciente y área, un borrador por historia, nada firmado se edita, y ninguna fila de paciente, historia, evolución, sección o documento se borra (un borrador se descarta con `discarded_at`).
 - Todo lo que escribe en una historia pasa por `RecordAccessService.change()`: chequea permiso, toma la fila de la historia (`FOR UPDATE`) y vuelve a chequear adentro. Así cerrar, firmar y guardar el borrador se esperan entre sí.
 - Borradores (`drafts.service.ts`): cada guardado manda la `version` sobre la que se escribió; si ya cambió, 409 `DRAFT_CHANGED` y no se pisa nada. Solo su autor sabe que existe. Textos en Markdown.
@@ -50,9 +50,11 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 
 ## Admisiones (`src/admissions/`)
 
-- Las fichas son datos: `form_template` (modelo y versión) → secciones → preguntas, cargadas por migración. Las de hoy son provisorias (HU-64): las reales van como versión 2 en otra migración, sin tocar la 1. El código solo conoce las preguntas con `field`.
-- `admission-form.ts` tiene las reglas sin base de datos: qué está completo, qué valores se aceptan, cómo se parte el nombre. Las columnas de resumen de `admission` (`full_name` a `ready`) salen siempre de `summaryOf()`.
-- Respuestas: solo se agregan filas y vale la última (trigger). Al asignar, la ficha queda como estaba en `assigned_at` (la "foto").
+- Las fichas son datos: `form_template` (modelo y versión) → secciones → preguntas → opciones, cargadas por migración. La versión 2 tiene las reales de Daiana (HU-64); los "Datos judiciales" siguen provisorios. Cambiar una pregunta es una versión nueva, sin tocar las anteriores: cada admisión sigue con la suya. El código solo conoce las preguntas con `field`.
+- `admission-form.ts` tiene las reglas sin base de datos: qué falta, qué valores se aceptan, cómo se parte el nombre. Las columnas de resumen de `admission` (`full_name` a `ready`) salen siempre de `summaryOf()`.
+- Una lista de casillas (`CHOICES`) guarda una fila por casilla: la de la posición N va con `entry` N - 1. Con "Es también el contacto de emergencia" (`GUARDIAN_IS_CONTACT`), el contacto son los datos de la persona a cargo: leerlos con `personalValue()` o `readGroup()`, no con `valueOf()`.
+- "Persona judicializada" (`JUDICIAL`) es una pregunta que el front no dibuja: se responde desde los tres puntitos.
+- Respuestas: solo se agregan filas y vale la última (trigger). Con el guardado automático hay muchas por pregunta: se lee solo la vigente (`AdmissionAccessService.answers()`). Al asignar, la ficha queda como estaba en `assigned_at` (la "foto").
 - Todo cambio pasa por `AdmissionAccessService.change()`: toma la fila y, si choca con un índice único, corre una vez más. Si ya se asignó o cerró: 409 `ADMISSION_CHANGED`.
 - El paciente se crea recién al asignar. Un DNI no puede estar en dos admisiones en curso (índice parcial). Si EDIN ya tiene a la persona (`known-person.ts`), pregunta antes de usar sus datos y nunca dice si está en tratamiento.
 - El navegador manda solo las respuestas que cambiaron, así dos personas no se pisan.
@@ -73,7 +75,7 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 
 - Cada búsqueda del registro general y cada lectura de "Actividad" queda en `activity_log` (sin lo que se buscó), pero no se muestra en "Ver cambios".
 - `src/patient-registry/` (HU-21): pide `patients.registry` **y** `records.view_all`. Cada persona está en una sola pestaña; las reglas y el orden, sin base de datos, en `registry-list.ts`.
-- `src/patient-activity/` (HU-32): una acción nueva sobre un paciente se suma a `activity-kinds.ts` y a `src/lib/activity.ts` del front, o no se ve. Las aperturas seguidas se juntan al leer; la tabla guarda cada una.
+- `src/patient-activity/` (HU-32): una acción nueva sobre un paciente se suma a `activity-kinds.ts` y a `src/lib/activity.ts` del front, o no se ve. Las aperturas y los guardados seguidos se juntan al leer; la tabla guarda cada uno.
 - `activity_log` y `activity_change` no se editan ni se borran (trigger). Valor anterior y nuevo solo para datos personales (`personal-changes.ts`), nunca para respuestas clínicas.
 
 ## Comandos

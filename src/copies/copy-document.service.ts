@@ -5,12 +5,15 @@ import {
 } from '../admissions/admission-access.service.js';
 import {
   Answers,
-  MAX_ENTRIES,
+  entriesIn,
+  guardianIsContact,
+  type Question,
   type Section,
   shownSections,
   valueOf,
 } from '../admissions/admission-form.js';
 import { sectionsOf } from '../admissions/form-sections.js';
+import { addressLine } from '../common/address-line.js';
 import { insuranceLine } from '../admissions/known-person.js';
 import { dottedDni, slashDate } from '../admissions/personal-changes.js';
 import { notFound } from '../clinical-records/clinical-access.js';
@@ -56,6 +59,8 @@ export type Entry = {
       text: string;
       recordedByName: string;
       licenseNumber: string | null;
+      /** Corrected later. */
+      wrong: boolean;
     }
 );
 
@@ -80,7 +85,7 @@ export interface PatientDossier {
 
 const GROUP_TITLE: Record<QuestionGroup, string> = {
   EMERGENCY_CONTACT: 'Contacto de emergencia',
-  LEGAL_GUARDIAN: 'Responsable',
+  LEGAL_GUARDIAN: 'Persona a cargo',
 };
 
 const MODALITY: Record<SessionModality, string> = {
@@ -116,7 +121,10 @@ export class CopyDocumentService {
         closures: { orderBy: { closedAt: 'asc' } },
         diagnoses: {
           orderBy: { recordedAt: 'asc' },
-          include: { recordedBy: { select: { person: true } } },
+          include: {
+            recordedBy: { select: { person: true } },
+            correctedBy: { select: { id: true } },
+          },
         },
         evolutions: {
           where: { signatureId: { not: null } },
@@ -169,6 +177,7 @@ export class CopyDocumentService {
         text: d.text,
         recordedByName: legalName(d.recordedBy.person),
         licenseNumber: d.licenseNumber,
+        wrong: d.correctedBy !== null,
       })),
     ].sort(
       (a, b) => a.day.localeCompare(b.day) || a.at.getTime() - b.at.getTime(),
@@ -190,14 +199,11 @@ export class CopyDocumentService {
         ['Pronombres', person.pronouns],
         ['Teléfono', person.phone],
         ['Correo electrónico', person.email],
-        [
-          'Domicilio',
-          [person.address, person.city].filter(Boolean).join(', ') || null,
-        ],
+        ['Domicilio', addressLine(person)],
         ['Cobertura de salud', insuranceLine(patient)],
         ['Modalidad', patient.modality && MODALITY[patient.modality]],
         ...patient.contacts.map((c): [string, string] => [
-          c.isLegalGuardian ? 'Responsable' : 'Contacto de emergencia',
+          c.isLegalGuardian ? 'Persona a cargo' : 'Contacto de emergencia',
           [
             legalName(c.person),
             c.relationship,
@@ -249,13 +255,17 @@ export function formSections(
   answers: Answers,
 ): FormBlock['sections'] {
   const judicial = valueOf(sections, answers, 'JUDICIAL') === 'true';
+  // What was loaded before ticking it is no longer who the contact is.
+  const noContact = guardianIsContact(sections, answers);
   return shownSections(sections, judicial)
     .map((section) => ({
       title: section.title,
       fields: section.questions
+        .filter((q) => !(noContact && q.group === 'EMERGENCY_CONTACT'))
         .flatMap((q) =>
           Array.from(
-            { length: q.group ? MAX_ENTRIES[q.group] : 1 },
+            // The options of a list go together.
+            { length: q.type === 'CHOICES' ? 1 : entriesIn(q) },
             (
               _,
               entry,
@@ -264,7 +274,10 @@ export function formSections(
               group: QuestionGroup | null;
               field: Field;
             } | null => {
-              const value = answers.get(q.id, entry);
+              const value =
+                q.type === 'CHOICES'
+                  ? chosen(q, answers)
+                  : answers.get(q.id, entry);
               if (value === null) return null;
               const which = entry > 0 ? ` ${entry + 1}` : '';
               const label = q.group
@@ -290,13 +303,20 @@ export function formSections(
     .filter((s) => s.fields.length > 0);
 }
 
-function valueText(
-  { type, field }: Section['questions'][number],
-  value: string,
-): string {
-  if (type === 'YES_NO') return value === 'true' ? 'Sí' : 'No';
+/** "Orientación familiar · Articulación escolar". */
+const chosen = (question: Question, answers: Answers): string | null =>
+  question.options
+    .filter((_, entry) => answers.get(question.id, entry) !== null)
+    .map((o) => o.label)
+    .join(' · ') || null;
+
+function valueText({ type, field }: Question, value: string): string {
+  if (type === 'YES_NO' || type === 'CHECKBOX')
+    return value === 'true' ? 'Sí' : 'No';
   if (type === 'DATE') return slashDate(value);
-  return field === 'NATIONAL_ID' ? dottedDni(value) : value;
+  return field === 'NATIONAL_ID' || field === 'GUARDIAN_NATIONAL_ID'
+    ? dottedDni(value)
+    : value;
 }
 
 /** "del 04/02/2025 al 28/02/2026 y desde el 10/03/2026". */

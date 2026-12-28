@@ -4,6 +4,7 @@ import {
   type RequestOrigin,
 } from '../activity-log/activity-log.service.js';
 import type { SessionUser } from '../auth/session-user.js';
+import { addressLine } from '../common/address-line.js';
 import { shownFirstName } from '../common/person-name.js';
 import type {
   DiagnosisStatus,
@@ -407,7 +408,7 @@ export class PatientsService {
       healthInsurancePlan: patient.healthInsurancePlan,
       phone: person.phone,
       email: person.email,
-      address: [person.address, person.city].filter(Boolean).join(', ') || null,
+      address: addressLine(person),
       emergencyContact: contact
         ? {
             name: shownName(contact.person),

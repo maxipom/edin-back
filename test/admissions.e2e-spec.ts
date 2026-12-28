@@ -168,7 +168,7 @@ describe('Admisiones (e2e)', () => {
       form: 'ADULT',
       judicial: false,
       fullName: uniqueName(),
-      admittedOn: daysAgo(0),
+      birthDate: '1992-03-01',
       modality: 'IN_PERSON',
       inChargeId: ids.admissions,
     });
@@ -182,25 +182,21 @@ describe('Admisiones (e2e)', () => {
         name: input.fullName,
         state: 'IN_PROGRESS',
         form: 'ADULT',
-        age: null,
-        admittedOn: input.admittedOn,
+        admittedOn: daysAgo(0),
         inChargeName: 'Inés Admite',
         ready: false,
-        completedSections: 0,
-        totalSections: 9,
+        missingValues: 7,
         canAssign: true,
       });
-      expect(page.sections.map((s) => s.indexTitle).slice(0, 2)).toEqual([
-        'Identificación y contacto',
-        'Motivo, síntomas y evolución',
+      expect(page.age).toBeGreaterThan(30);
+      expect(page.sections.map((s) => [s.title, s.group]).slice(0, 3)).toEqual([
+        ['Datos principales', null],
+        ['Más datos personales', 'PERSONAL'],
+        ['Red vincular', 'PERSONAL'],
       ]);
-      // DNI, birth date, phone, address, city and 3 of the contact.
-      expect(page.sections[0]!.status).toEqual({
-        state: 'PARTIAL',
-        missing: 8,
-      });
-      expect(page.sections[1]!.status).toEqual({ state: 'EMPTY', missing: 1 });
-      expect(page.sections[2]!.status).toEqual({ state: 'EMPTY', missing: 0 });
+      // DNI, phone, address, reason and 3 of the contact.
+      expect(page.sections[0]!.status).toEqual({ missing: 7, started: true });
+      expect(page.sections[1]!.status).toEqual({ missing: 0, started: false });
       const actions = await prisma.activityLog.findMany({
         where: { entityId: id },
         orderBy: { occurredAt: 'asc' },
@@ -215,18 +211,22 @@ describe('Admisiones (e2e)', () => {
     it('says what is missing or wrong (criterion 2)', async () => {
       const empty = await admissions.post('/admissions', {}).expect(400);
       expect(empty.body).toMatchObject({
-        fields: { form: 'REQUIRED', fullName: 'REQUIRED' },
+        fields: {
+          form: 'REQUIRED',
+          fullName: 'REQUIRED',
+          birthDate: 'REQUIRED',
+        },
       });
       const wrong = await admissions
         .post('/admissions', {
           ...body(),
           fullName: 'Lucía',
-          admittedOn: daysAgo(-1),
+          birthDate: daysAgo(-1),
           inChargeId: ana.userId,
         })
         .expect(400);
       expect(wrong.body).toMatchObject({
-        fields: { fullName: 'REQUIRED', admittedOn: 'FUTURE' },
+        fields: { fullName: 'REQUIRED', birthDate: 'FUTURE' },
       });
       // A therapist can't be in charge.
       const inCharge = await admissions
@@ -262,10 +262,7 @@ describe('Admisiones (e2e)', () => {
       const saved = (first.body as SavedSection).admission;
       expect(valueIn(saved, 'NATIONAL_ID')).toBe(dni);
       expect(saved.age).toBeGreaterThan(30);
-      expect(saved.sections[0]!.status).toEqual({
-        state: 'PARTIAL',
-        missing: 6,
-      });
+      expect(saved.sections[0]!.status).toEqual({ missing: 6, started: true });
 
       await save(id, { REASON: 'Primera versión' });
       await save(id, { REASON: 'Segunda versión' });
@@ -298,8 +295,8 @@ describe('Admisiones (e2e)', () => {
       expect((await pageOf(id)).ready).toBe(true);
       const on = await save(id, { JUDICIAL: 'true' });
       const page = (on.body as SavedSection).admission;
-      expect(page).toMatchObject({ ready: false, totalSections: 10 });
-      expect(page.sections.at(-1)).toMatchObject({
+      expect(page).toMatchObject({ ready: false, missingValues: 3 });
+      expect(page.sections[1]).toMatchObject({
         title: 'Datos judiciales',
         required: true,
       });
@@ -314,12 +311,70 @@ describe('Admisiones (e2e)', () => {
       });
       const page = await pageOf(id);
       expect(page.ready).toBe(false);
-      expect(page.sections[2]).toMatchObject({
-        title: 'Adultos responsables y referentes',
-        status: { state: 'PARTIAL', missing: 1 },
-      });
+      expect(page.sections[0]!.status.missing).toBe(1);
       const res = await save(id, { GUARDIAN_NAME: 'Marta Paredes' });
       expect((res.body as SavedSection).admission.ready).toBe(true);
+    });
+
+    it('the guardian can also be the emergency contact (criterion 8)', async () => {
+      const res = await admissions
+        .post('/admissions', { ...body(), form: 'CHILD' })
+        .expect(201);
+      const { id } = res.body as { id: string };
+      const created = await pageOf(id);
+      // Ticked at the start: it doesn't ask for another contact.
+      expect(valueIn(created, 'GUARDIAN_IS_CONTACT')).toBe('true');
+      // DNI, address, reason and 3 of the guardian.
+      expect(created.missingValues).toBe(6);
+      const saved = await save(id, {
+        NATIONAL_ID: uniqueDni(),
+        ADDRESS: 'Mitre 10',
+        PROVINCE: 'Buenos Aires',
+        REASON: 'Dificultades en la escuela',
+        GUARDIAN_NAME: 'Marta Paredes',
+        GUARDIAN_RELATIONSHIP: 'madre',
+        GUARDIAN_PHONE: '11 5555-9876',
+        GUARDIAN_NATIONAL_ID: '20.111.222',
+      });
+      const { admission } = saved.body as SavedSection;
+      expect(admission.ready).toBe(true);
+      expect(valueIn(admission, 'GUARDIAN_NATIONAL_ID')).toBe('20111222');
+      await assignTo(id).expect(204);
+      const { started } = await pageOf(id, director);
+      const patient = await therapist
+        .get(`/patients/${started!.patientId}`)
+        .expect(200);
+      expect(patient.body).toMatchObject({
+        address: 'Mitre 10, Buenos Aires',
+        emergencyContact: {
+          name: 'Marta Paredes',
+          relationship: 'madre',
+          phone: '11 5555-9876',
+        },
+      });
+    });
+
+    it('lists take only their options, one row per ticked box', async () => {
+      const { id } = await blank({ form: 'CHILD' });
+      const page = await pageOf(id);
+      const section = page.sections.find(
+        (s) => s.title === 'Emociones y conducta',
+      )!;
+      const list = section.questions.find((q) => q.type === 'CHOICES')!;
+      expect(list.options).toHaveLength(10);
+      const tick = (entry: number, value: string | null) =>
+        put(`/admissions/${id}/sections/${section.id}`, {
+          answers: [{ questionId: list.id, entry, value }],
+        });
+      expect((await tick(9, 'true')).status).toBe(200);
+      expect((await tick(10, 'true')).status).toBe(400);
+      expect((await tick(0, 'sí')).status).toBe(400);
+      const saved = (await tick(2, 'true')).body as SavedSection;
+      const answers = saved.admission.sections.find(
+        (s) => s.id === section.id,
+      )!.answers;
+      expect(answers.map((a) => a.entry)).toEqual([2, 9]);
+      expect((await save(id, { PROVINCE: 'Roma' })).status).toBe(400);
     });
 
     it('two people in the same section keep each other’s fields', async () => {
@@ -367,7 +422,7 @@ describe('Admisiones (e2e)', () => {
         code: 'KNOWN_PERSON',
         name: before.fullName,
         nationalId: NATIONAL_ID,
-        previousAdmissionId: before.id,
+        previousAdmission: { id: before.id, admittedOn: daysAgo(5) },
       });
       expect(valueIn(await pageOf(id), 'NATIONAL_ID')).toBeUndefined();
 
@@ -445,8 +500,7 @@ describe('Admisiones (e2e)', () => {
         judicial: true,
         inChargeName: 'Inés Admite',
         ready: false,
-        completedSections: 1,
-        totalSections: 10,
+        missingValues: 10,
       });
 
       const found = async (filter: object) =>
@@ -477,8 +531,13 @@ describe('Admisiones (e2e)', () => {
       expect(names).toEqual(names.toSorted((a, b) => a.localeCompare(b, 'es')));
       // One page is enough for the three.
       const beyond = await search({ tab: 'IN_PROGRESS', q: last, page: 9 });
-      expect(beyond).toMatchObject({ page: 1, pageSize: 20 });
+      expect(beyond).toMatchObject({ page: 1, pageSize: 10 });
       expect(beyond.rows).toHaveLength(3);
+      const larger = { tab: 'IN_PROGRESS', q: last, pageSize: 50 };
+      expect((await search(larger)).pageSize).toBe(50);
+      await admissions
+        .post('/admissions/search', { ...larger, pageSize: 5000 })
+        .expect(400);
     });
 
     it('offers who can be in charge', async () => {
@@ -625,7 +684,7 @@ describe('Admisiones (e2e)', () => {
         code: 'KNOWN_PERSON',
         name: fullName,
         nationalId: NATIONAL_ID,
-        previousAdmissionId: null,
+        previousAdmission: null,
       });
       await save(second.id, { NATIONAL_ID }, { useKnownPerson: true });
 

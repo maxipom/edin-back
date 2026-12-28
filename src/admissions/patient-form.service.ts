@@ -36,7 +36,6 @@ import {
   Answers,
   type Section,
   shownSections,
-  statusOf,
   valueOf,
 } from './admission-form.js';
 import type {
@@ -67,8 +66,6 @@ export interface PatientFormPage {
   forms: { admissionId: string; form: AdmissionForm; admittedOn: string }[];
   /** "Editar", "+ Agregar sección" and "Quitar sección". */
   canEdit: boolean;
-  completedSections: number;
-  totalSections: number;
   sections: SectionItem[];
 }
 
@@ -373,10 +370,6 @@ export class PatientFormService {
         admittedOn: isoDay(f.admittedOn),
       })),
       canEdit,
-      completedSections: shown.filter(
-        (s) => statusOf(s, answers).state === 'COMPLETE',
-      ).length,
-      totalSections: shown.length,
       sections: shown.map((s) => sectionItem(s, answers, { edit: canEdit })),
     };
   }

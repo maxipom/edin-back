@@ -182,7 +182,7 @@ describe('Ficha del paciente (e2e)', () => {
 
   it('a section saved after assigning updates the patient, and Admisión keeps the photo', async () => {
     const p = await patientOf();
-    const res = await save(p, { PHONE: '11 4444-4444', EMAIL: null });
+    const res = await save(p, { PHONE: '11 4444-4444', CITY: null });
     expect(res.status).toBe(200);
     expect(valueIn((res.body as PatientFormPage).sections, 'PHONE')).toBe(
       '11 4444-4444',
@@ -290,17 +290,13 @@ describe('Ficha del paciente (e2e)', () => {
         added: true,
         canRemove: true,
         required: false,
-        status: { state: 'EMPTY', missing: 0 },
+        status: { missing: 0, started: false },
       });
       expect(added.questions.map((q) => [q.label, q.type])).toEqual([
         ['Colegio', 'SHORT_TEXT'],
         ['Repitió', 'YES_NO'],
       ]);
       expect(page.ready).toBe(true);
-      expect(page.totalSections).toBe(page.sections.length);
-      const row = await prisma.admission.findUniqueOrThrow({ where: { id } });
-      expect(row.totalSections).toBe(page.totalSections);
-
       await admissions
         .put(`${url}/${added.id}`, {
           answers: [

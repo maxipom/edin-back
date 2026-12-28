@@ -1,10 +1,6 @@
 import { z } from 'zod';
 import { centerDay } from '../clinical-records/clinical-dates.js';
-import {
-  AdmissionForm,
-  QuestionType,
-  SessionModality,
-} from '../generated/prisma/enums.js';
+import { AdmissionForm, SessionModality } from '../generated/prisma/enums.js';
 import { isFullName, oneLine } from './admission-form.js';
 
 export { fieldValidationPipe } from '../common/field-validation.pipe.js';
@@ -17,16 +13,16 @@ const cleanLine = z
   .string({ error: 'REQUIRED' })
   .transform((text) => oneLine(text.replaceAll('\u0000', '')));
 
-/** Body of POST /admissions (HU-14, criteria 1 and 2). */
+/** Body of POST /admissions (HU-14, criteria 1 and 2): dated today. */
 export const newAdmissionSchema = z.object({
   form: z.enum(AdmissionForm, 'REQUIRED'),
   judicial: z.boolean('INVALID'),
   fullName: cleanLine.pipe(
     z.string().refine(isFullName, 'REQUIRED').max(200, 'TOO_LONG'),
   ),
-  admittedOn: z.iso
-    .date('INVALID')
-    .refine((day) => day >= '2000-01-01', 'INVALID')
+  birthDate: z.iso
+    .date({ error: (issue) => (issue.input ? 'INVALID' : 'REQUIRED') })
+    .refine((day) => day >= '1900-01-01', 'INVALID')
     .refine((day) => day <= centerDay(new Date()), 'FUTURE'),
   modality: z.enum(SessionModality, 'REQUIRED'),
   inChargeId: z.uuid('REQUIRED'),
@@ -46,8 +42,8 @@ export type AdmissionTab = (typeof ADMISSION_TABS)[number];
 export const ADMISSION_SORTS = ['PRIORITY', 'NAME', 'OLDEST'] as const;
 export type AdmissionSort = (typeof ADMISSION_SORTS)[number];
 
-/** Rows of a page (HU-15). */
-export const PAGE_SIZE = 20;
+/** "Por página" (HU-15). */
+const PAGE_SIZES = [10, 20, 50] as const;
 
 /** Body of POST /admissions/search (HU-15, criterion 4). */
 export const searchSchema = z.object({
@@ -57,6 +53,7 @@ export const searchSchema = z.object({
   inChargeId: z.uuid('INVALID').optional(),
   sort: z.enum(ADMISSION_SORTS, 'INVALID').default('PRIORITY'),
   page: z.int('INVALID').min(1, 'INVALID').max(10_000, 'INVALID').default(1),
+  pageSize: z.literal(PAGE_SIZES, 'INVALID').default(10),
 });
 export type SearchInput = z.infer<typeof searchSchema>;
 
@@ -66,7 +63,7 @@ export const saveSectionSchema = z.object({
     .array(
       z.object({
         questionId: z.uuid('INVALID'),
-        entry: z.int('INVALID').min(0, 'INVALID').max(9, 'INVALID'),
+        entry: z.int('INVALID').min(0, 'INVALID').max(29, 'INVALID'),
         value: z.string('INVALID').nullable(),
       }),
     )
@@ -82,6 +79,9 @@ export const savePatientSectionSchema = saveSectionSchema.pick({
 });
 export type SavePatientSectionInput = z.infer<typeof savePatientSectionSchema>;
 
+/** "Tipo" of the fields people add; the lists are only in the models. */
+const ADDED_TYPES = ['SHORT_TEXT', 'LONG_TEXT', 'DATE', 'YES_NO'] as const;
+
 /** Body of POST …/sections: "Agregar sección" (HU-16, criterion 4). */
 export const newSectionSchema = z.object({
   title: cleanLine.pipe(z.string().min(1, 'REQUIRED').max(80, 'TOO_LONG')),
@@ -91,7 +91,7 @@ export const newSectionSchema = z.object({
         label: cleanLine.pipe(
           z.string().min(1, 'REQUIRED').max(120, 'TOO_LONG'),
         ),
-        type: z.enum(QuestionType, 'INVALID'),
+        type: z.enum(ADDED_TYPES, 'INVALID'),
       }),
       'INVALID',
     )

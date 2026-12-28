@@ -54,6 +54,7 @@ export async function seedPatientForms(prisma: PrismaClient) {
       HEALTH_INSURANCE: insuranceLine(patient),
       ADDRESS: person.address,
       CITY: person.city,
+      PROVINCE: person.province,
       CONTACT_NAME:
         contact && `${contact.person.firstName} ${contact.person.lastName}`,
       CONTACT_RELATIONSHIP: contact?.relationship,
@@ -132,7 +133,7 @@ export async function seedAdmissions(prisma: PrismaClient) {
     sofia.id,
   );
   await add({ fullName: 'Paula Rinaldi', admittedOn: daysAgo(1) });
-  // Enough for "Ver más".
+  // Enough for more than one page.
   for (let i = 0; i < 20; i++) {
     const names = ['Agustina', 'Bautista', 'Delfina', 'Emilio', 'Florencia'];
     const lastNames = ['Aguirre', 'Benítez', 'Cabrera', 'Duarte'];

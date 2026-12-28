@@ -74,8 +74,8 @@ export interface AdmissionPersonRow extends PersonRow {
   form: AdmissionForm;
   judicial: boolean;
   ready: boolean;
-  completedSections: number;
-  totalSections: number;
+  /** "Falta 1 dato"; 0 when it's ready. */
+  missingValues: number;
 }
 
 /** "Tratamiento cerrado" (criterion 6). */
@@ -345,8 +345,7 @@ const admissionRows = (
     form: a.template.form,
     judicial: a.judicial,
     ready: a.ready,
-    completedSections: a.completedSections,
-    totalSections: a.totalSections,
+    missingValues: a.missingValues,
   }));
 
 function toPerson(

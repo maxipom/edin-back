@@ -14,7 +14,12 @@ import type {
 
 export const FORM_SECTIONS = {
   orderBy: { position: 'asc' },
-  include: { questions: { orderBy: { position: 'asc' } } },
+  include: {
+    questions: {
+      orderBy: { position: 'asc' },
+      include: { options: { orderBy: { position: 'asc' } } },
+    },
+  },
 } satisfies Prisma.FormTemplate$sectionsArgs;
 
 export type Section = Prisma.FormSectionGetPayload<typeof FORM_SECTIONS>;
@@ -23,7 +28,7 @@ export type Question = Section['questions'][number];
 /** One value the person wrote or emptied (null). */
 export interface AnswerValue {
   questionId: string;
-  /** Which contact, in a repeated group; 0 for the rest. */
+  /** Which contact, or which option of a CHOICES; 0 for the rest. */
   entry: number;
   value: string | null;
 }
@@ -33,6 +38,12 @@ export const MAX_ENTRIES: Record<QuestionGroup, number> = {
   EMERGENCY_CONTACT: 3,
   LEGAL_GUARDIAN: 5,
 };
+
+/** How many answers a question can have at once. */
+export function entriesIn({ group, type, options }: Question): number {
+  if (group) return MAX_ENTRIES[group];
+  return type === 'CHOICES' ? options.length : 1;
+}
 
 /** The answers in force. A question that isn't there is blank. */
 export class Answers {
@@ -67,43 +78,53 @@ export class Answers {
   }
 }
 
-/** Each question of the section with each of its entries. */
-function slotsOf(section: Section, answers: Answers) {
-  return section.questions.flatMap((question) =>
-    (question.group
-      ? answers.entriesOf(section.questions, question.group)
-      : [0]
-    ).map((entry) => ({
-      question,
-      entry,
-      // The other contacts only need name and phone (criterion 17).
-      required:
-        question.required &&
-        (entry === 0 || question.field !== 'CONTACT_ADDRESS'),
-      value: answers.get(question.id, entry),
-    })),
-  );
-}
-
-/** Chip of a section (HU-14, criterion 6). */
-export interface SectionStatus {
-  state: 'EMPTY' | 'PARTIAL' | 'COMPLETE';
-  /** Required values left: "Faltan [N] datos". 0 in an optional section. */
-  missing: number;
-}
-
 /**
- * A required section is complete with its required values; an optional one,
- * only with all of them.
+ * "Es también el contacto de emergencia" (HU-14, criterion 8): the guardian
+ * is the emergency contact, and there's no other one to load.
  */
+export const guardianIsContact = (
+  sections: readonly Section[],
+  answers: Answers,
+) => valueOf(sections, answers, 'GUARDIAN_IS_CONTACT') === 'true';
+
+/** Each required question of the section with each of its people. */
+function requiredSlots(section: Section, answers: Answers) {
+  const noContact = guardianIsContact([section], answers);
+  return section.questions
+    .filter(
+      (q) => q.required && !(noContact && q.group === 'EMERGENCY_CONTACT'),
+    )
+    .flatMap((question) =>
+      (question.group
+        ? answers.entriesOf(section.questions, question.group)
+        : [0]
+      )
+        // The other contacts only need name and phone (criterion 17).
+        .filter((entry) => entry === 0 || question.field !== 'CONTACT_ADDRESS')
+        .map((entry) => ({ question, entry })),
+    );
+}
+
+/** What the guide of the form shows of a section (HU-14, criterion 5). */
+export interface SectionStatus {
+  /** Required values left: "Faltan [N]". 0 in an optional section. */
+  missing: number;
+  /** Something is loaded: "✓" in an optional section. */
+  started: boolean;
+}
+
 export function statusOf(section: Section, answers: Answers): SectionStatus {
-  const slots = slotsOf(section, answers);
-  const blank = slots.filter((s) => s.value === null);
-  const missing = section.required ? blank.filter((s) => s.required).length : 0;
-  const pending = section.required ? missing : blank.length;
-  if (pending === 0) return { state: 'COMPLETE', missing };
-  const started = blank.length < slots.length;
-  return { state: started ? 'PARTIAL' : 'EMPTY', missing };
+  const missing = section.required
+    ? requiredSlots(section, answers).filter(
+        (s) => answers.get(s.question.id, s.entry) === null,
+      ).length
+    : 0;
+  const started = section.questions.some((q) =>
+    Array.from({ length: entriesIn(q) }).some(
+      (_, entry) => answers.get(q.id, entry) !== null,
+    ),
+  );
+  return { missing, started };
 }
 
 /** The first answer to a question the code knows. */
@@ -136,8 +157,10 @@ export function shownSections(
 export function summaryOf(sections: readonly Section[], answers: Answers) {
   const read = (field: QuestionField) => valueOf(sections, answers, field);
   const judicial = read('JUDICIAL') === 'true';
-  const shown = shownSections(sections, judicial);
-  const done = shown.filter((s) => statusOf(s, answers).state === 'COMPLETE');
+  const missingValues = shownSections(sections, judicial).reduce(
+    (total, section) => total + statusOf(section, answers).missing,
+    0,
+  );
   const fullName = read('FULL_NAME') ?? '';
   const preferredName = read('PREFERRED_NAME');
   const birthDate = read('BIRTH_DATE');
@@ -148,9 +171,8 @@ export function summaryOf(sections: readonly Section[], answers: Answers) {
     nationalId: read('NATIONAL_ID'),
     birthDate: birthDate ? new Date(birthDate) : null,
     judicial,
-    completedSections: done.length,
-    totalSections: shown.length,
-    ready: shown.every((s) => !s.required || done.includes(s)),
+    missingValues,
+    ready: missingValues === 0,
   };
 }
 
@@ -165,6 +187,9 @@ const LONGEST: Partial<Record<QuestionField, number>> = {
 /** Code of a value that can't be saved, or null if it can. */
 type Problem = 'INVALID' | 'TOO_LONG' | 'FUTURE' | 'REQUIRED' | null;
 
+const isDni = (field: QuestionField | null) =>
+  field === 'NATIONAL_ID' || field === 'GUARDIAN_NATIONAL_ID';
+
 const digits = (text: string) => text.replace(/\D/g, '');
 
 /** First and last name: at least two words, as it's split when assigning. */
@@ -177,6 +202,11 @@ function problemOf(question: Question, value: string): Problem {
   switch (question.type) {
     case 'YES_NO':
       return value === 'true' || value === 'false' ? null : 'INVALID';
+    case 'CHECKBOX':
+    case 'CHOICES':
+      return value === 'true' ? null : 'INVALID';
+    case 'CHOICE':
+      return question.options.some((o) => o.label === value) ? null : 'INVALID';
     case 'DATE':
       if (!z.iso.date().safeParse(value).success) return 'INVALID';
       if (value > centerDay(new Date())) return 'FUTURE';
@@ -191,6 +221,7 @@ function problemOf(question: Question, value: string): Problem {
     case 'FULL_NAME':
       return isFullName(value) ? null : 'REQUIRED';
     case 'NATIONAL_ID':
+    case 'GUARDIAN_NATIONAL_ID':
       return /^\d{7,8}$/.test(value) ? null : 'INVALID';
     case 'EMAIL':
       return z.email().safeParse(value).success ? null : 'INVALID';
@@ -215,7 +246,7 @@ export function readValue(
   let value = (raw ?? '').replaceAll('\u0000', '').trim();
   if (question.type === 'SHORT_TEXT') value = oneLine(value);
   // "30.123.456" and "30 123 456" are the same DNI.
-  if (question.field === 'NATIONAL_ID') value = value.replace(/[.\s]/g, '');
+  if (isDni(question.field)) value = value.replace(/[.\s]/g, '');
   if (value === '') {
     const problem = question.field === 'FULL_NAME' ? 'REQUIRED' : null;
     return { value: null, problem };

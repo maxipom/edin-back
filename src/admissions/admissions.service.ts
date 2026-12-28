@@ -21,7 +21,6 @@ import {
   AdmissionAccessService,
   type FullAdmission,
   requireInProgress,
-  type Tx,
 } from './admission-access.service.js';
 import {
   admissionAge,
@@ -78,8 +77,8 @@ export interface AdmissionPage {
   inChargeName: string;
   /** Every required section is complete. */
   ready: boolean;
-  completedSections: number;
-  totalSections: number;
+  /** "Faltan [N] datos"; 0 when it's ready. */
+  missingValues: number;
   canAssign: boolean;
   sections: SectionItem[];
   /** Newest first. While closed, the first one is why. */
@@ -132,11 +131,21 @@ export class AdmissionsService {
         entry: 0,
         value: String(input.judicial),
       },
+      {
+        questionId: required(questionOf(sections, 'BIRTH_DATE')).id,
+        entry: 0,
+        value: input.birthDate,
+      },
     ];
+    // Almost always so, and they can untick it.
+    const isContact = questionOf(sections, 'GUARDIAN_IS_CONTACT');
+    if (isContact) {
+      values.push({ questionId: isContact.id, entry: 0, value: 'true' });
+    }
     const admission = await this.prisma.admission.create({
       data: {
         templateId: template.id,
-        admittedOn: new Date(input.admittedOn),
+        admittedOn: new Date(centerDay(new Date())),
         modality: input.modality,
         inChargeId: input.inChargeId,
         ...summaryOf(sections, new Answers(values)),
@@ -281,7 +290,6 @@ export class AdmissionsService {
     await this.access.change(id, async (tx, admission) => {
       requireInProgress(admission);
       await addSection(tx, admission, sectionsOf(admission), input, user.id);
-      await this.summarize(tx, id);
     });
     return this.changed(
       id,
@@ -301,27 +309,15 @@ export class AdmissionsService {
   ): Promise<AdmissionPage> {
     const { title } = await this.access.change(id, async (tx, admission) => {
       requireInProgress(admission);
-      const removed = await removeSection(
+      return removeSection(
         tx,
         sectionsOf(admission),
         sectionId,
         await this.access.answers(admission, tx),
         user.id,
       );
-      await this.summarize(tx, id);
-      return removed;
     });
     return this.changed(id, user, origin, 'admission_section_removed', title);
-  }
-
-  /** The count of sections in the list, after adding or removing one. */
-  private async summarize(tx: Tx, id: string): Promise<void> {
-    const admission = await this.access.find(id, tx);
-    const answers = await this.access.answers(admission, tx);
-    await tx.admission.update({
-      where: { id },
-      data: summaryOf(sectionsOf(admission), answers),
-    });
   }
 
   private async changed(
@@ -372,8 +368,7 @@ export class AdmissionsService {
       modality: admission.modality,
       inChargeName: shownName(inCharge.person),
       ready: admission.ready,
-      completedSections: admission.completedSections,
-      totalSections: admission.totalSections,
+      missingValues: admission.missingValues,
       canAssign: user.permissions.includes(PERMISSIONS.PATIENTS_ASSIGN),
       sections: shownSections(sectionsOf(admission), admission.judicial).map(
         (s) => sectionItem(s, answers, { edit: inProgress }),

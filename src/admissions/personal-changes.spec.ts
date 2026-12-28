@@ -11,6 +11,8 @@ const question = (id: string, extra: Partial<Question>): Question => ({
   required: false,
   field: null,
   group: null,
+  heading: null,
+  options: [],
   ...extra,
 });
 

@@ -20,6 +20,8 @@ const question = (label: string, extra: Partial<Question> = {}): Question => ({
   required: false,
   field: null,
   group: null,
+  heading: null,
+  options: [],
   ...extra,
 });
 
@@ -39,6 +41,7 @@ const section = (
   indexTitle: null,
   required: false,
   judicialOnly: false,
+  group: null,
   questions,
   ...extra,
 });
@@ -89,31 +92,67 @@ describe('statusOf', () => {
   });
   const optional = section([question('a'), question('b')]);
 
-  it('a required section: empty, with what is missing, or complete', () => {
+  it('a required section says what is missing', () => {
     expect(statusOf(required, new Answers([]))).toEqual({
-      state: 'EMPTY',
       missing: 1,
-    });
-    expect(statusOf(required, new Answers([answer('b', 'x')]))).toEqual({
-      state: 'PARTIAL',
-      missing: 1,
+      started: false,
     });
     // The optional ones don't count.
+    expect(statusOf(required, new Answers([answer('b', 'x')]))).toEqual({
+      missing: 1,
+      started: true,
+    });
     expect(statusOf(required, new Answers([answer('a', 'x')]))).toEqual({
-      state: 'COMPLETE',
       missing: 0,
+      started: true,
     });
   });
 
-  it('an optional section is complete only with everything', () => {
-    expect(statusOf(optional, new Answers([])).state).toBe('EMPTY');
-    expect(statusOf(optional, new Answers([answer('a', 'x')])).state).toBe(
-      'PARTIAL',
-    );
+  it('an optional section never lacks anything', () => {
+    expect(statusOf(optional, new Answers([]))).toEqual({
+      missing: 0,
+      started: false,
+    });
+    expect(statusOf(optional, new Answers([answer('a', 'x')]))).toEqual({
+      missing: 0,
+      started: true,
+    });
+  });
+
+  it('any option of a list starts the section', () => {
+    const options = ['One', 'Two'].map((label, position) => ({
+      id: label,
+      questionId: 'list',
+      position,
+      label,
+    }));
+    const list = section([question('list', { type: 'CHOICES', options })]);
     expect(
-      statusOf(optional, new Answers([answer('a', 'x'), answer('b', 'y')]))
-        .state,
-    ).toBe('COMPLETE');
+      statusOf(list, new Answers([answer('list', 'true', 1)])).started,
+    ).toBe(true);
+  });
+
+  it('without other contact to load if the guardian is the contact', () => {
+    const people = section(
+      [
+        question('guardian', {
+          required: true,
+          group: 'LEGAL_GUARDIAN',
+          field: 'GUARDIAN_NAME',
+        }),
+        question('same', { type: 'CHECKBOX', field: 'GUARDIAN_IS_CONTACT' }),
+        question('contact', {
+          required: true,
+          group: 'EMERGENCY_CONTACT',
+          field: 'CONTACT_NAME',
+        }),
+      ],
+      { required: true },
+    );
+    expect(statusOf(people, new Answers([])).missing).toBe(2);
+    expect(
+      statusOf(people, new Answers([answer('same', 'true')])).missing,
+    ).toBe(1);
   });
 
   it('another contact needs name and phone, not the address (criterion 17)', () => {
@@ -133,7 +172,7 @@ describe('statusOf', () => {
     ];
     expect(
       statusOf(contacts, new Answers([...first, answer('name', 'Raúl', 1)])),
-    ).toEqual({ state: 'PARTIAL', missing: 1 });
+    ).toEqual({ missing: 1, started: true });
     expect(
       statusOf(
         contacts,
@@ -142,8 +181,8 @@ describe('statusOf', () => {
           answer('name', 'Raúl', 1),
           answer('phone', '1155551111', 1),
         ]),
-      ).state,
-    ).toBe('COMPLETE');
+      ).missing,
+    ).toBe(0);
   });
 });
 
@@ -170,8 +209,7 @@ describe('summaryOf', () => {
     ).toMatchObject({
       judicial: false,
       ready: true,
-      completedSections: 1,
-      totalSections: 2,
+      missingValues: 0,
       searchKey: 'lucia paredes',
     });
     expect(
@@ -179,8 +217,7 @@ describe('summaryOf', () => {
     ).toMatchObject({
       judicial: true,
       ready: false,
-      completedSections: 1,
-      totalSections: 3,
+      missingValues: 1,
     });
   });
 });
@@ -204,6 +241,14 @@ describe('readValue', () => {
     });
     expect(read({ field: 'FULL_NAME' }, '').problem).toBe('REQUIRED');
     expect(read({ field: 'FULL_NAME' }, 'Lucía').problem).toBe('REQUIRED');
+  });
+
+  it('a list only takes its options', () => {
+    const options = [{ id: 'o', questionId: 'q', position: 1, label: 'CABA' }];
+    expect(read({ type: 'CHOICE', options }, 'CABA').problem).toBeNull();
+    expect(read({ type: 'CHOICE', options }, 'Roma').problem).toBe('INVALID');
+    expect(read({ type: 'CHECKBOX' }, 'true').problem).toBeNull();
+    expect(read({ type: 'CHECKBOX' }, 'false').problem).toBe('INVALID');
   });
 
   it('checks dates, emails, phones and lengths', () => {
