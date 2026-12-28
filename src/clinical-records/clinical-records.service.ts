@@ -22,12 +22,14 @@ import {
   recordForbidden,
   recordScopeOf,
   treats,
+  viewsActivity,
 } from './clinical-access.js';
 import { centerDay, isoDay } from './clinical-dates.js';
 import { shownName } from './clinical-names.js';
 import { DraftsService } from './drafts.service.js';
 import { type EvolutionPeriod, periodRange } from './evolution-period.js';
 import { ReadAccessService, type ReaderItem } from './read-access.service.js';
+import { type OwnCopyRequest, ownCopyRequest } from '../copies/copy-request.js';
 import { notEnded, openableRecords } from './record-readers.js';
 
 /** Evolutions per load (HU-24, criterion 7). */
@@ -137,7 +139,11 @@ export interface ClinicalRecordPage extends EvolutionsPage {
   canGrantAccess: boolean;
   /** Who else can read it now; empty for everyone but Dirección. */
   readers: ReaderItem[];
-  /** "Registro de actividad" (HU-32). */
+  /** "Solicitar copia" (HU-28): the treating therapist. */
+  canRequestCopy: boolean;
+  /** "Copia solicitada el [fecha]": the one the viewer sent from here. */
+  copyRequest: OwnCopyRequest | null;
+  /** "Ver cambios" (HU-32). */
   canViewActivity: boolean;
 }
 
@@ -273,13 +279,14 @@ export class ClinicalRecordsService {
     const treating = treats(user, r);
     const writes = treating && r.closedAt === null;
     const onlyReads = !canRead(user, r);
-    const [page, evolutionYears, draft, suggestedFormat, readers] =
+    const [page, evolutionYears, draft, suggestedFormat, readers, copyRequest] =
       await Promise.all([
         this.evolutionsPage(r.id, {}),
         this.evolutionYears(r.id),
         writes ? this.drafts.current(r.id, user.id) : null,
         writes ? this.drafts.suggestedFormat(r.id, user.id) : null,
         manages(user) ? this.readAccess.readers(r) : [],
+        treating ? ownCopyRequest(this.prisma, r.id, user.id) : null,
       ]);
     const [lastClosure] = r.closures;
     const pastClosures = r.closures.flatMap((c): PastClosureView[] =>
@@ -327,7 +334,9 @@ export class ClinicalRecordsService {
         onlyReads && r.accesses[0] ? isoDay(r.accesses[0].expiresOn) : null,
       canGrantAccess: manages(user),
       readers,
-      canViewActivity: can(PERMISSIONS.ACTIVITY_VIEW),
+      canRequestCopy: treating && can(PERMISSIONS.RECORDS_COPY_REQUEST),
+      copyRequest,
+      canViewActivity: viewsActivity(user),
       ...page,
     };
   }

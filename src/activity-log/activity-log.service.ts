@@ -8,6 +8,13 @@ export interface RequestOrigin {
   userAgent?: string | undefined;
 }
 
+/** Personal data before and after, as the person reads it. */
+export interface DataChange {
+  label: string;
+  before: string | null;
+  after: string | null;
+}
+
 export interface ActivityEvent {
   /** Person who performed the action; null if nobody was identified. */
   actorId: string | null;
@@ -22,11 +29,15 @@ export interface ActivityEvent {
   /** failure: the action was attempted and did not complete (e.g. mail down). */
   outcome: 'success' | 'denied' | 'failure';
   details?: string | undefined;
+  /** Personal data that changed (HU-32). Never clinical answers. */
+  changes?: DataChange[] | undefined;
   origin: RequestOrigin;
 }
 
 /**
- * Activity log (ADR-004). Append-only: rows are never updated or deleted.
+ * Activity log (ADR-004). Append-only: rows are never updated or deleted
+ * (the database refuses it). What isn't in patient-activity/activity-kinds.ts
+ * doesn't show in "Actividad" (HU-32): new clinical actions go there too.
  * Never put clinical content (texts, diagnoses, reasons) in `details`.
  */
 @Injectable()
@@ -56,6 +67,16 @@ export class ActivityLogService {
         details: event.details ?? null,
         ip: event.origin.ip ?? null,
         userAgent: event.origin.userAgent ?? null,
+        ...(event.changes?.length
+          ? {
+              changes: {
+                create: event.changes.map((c, position) => ({
+                  ...c,
+                  position,
+                })),
+              },
+            }
+          : {}),
       },
     });
   }

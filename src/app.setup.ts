@@ -18,6 +18,8 @@ export function configureApp(app: INestApplication): void {
   app.enableCors({
     origin: config.get('CORS_ORIGINS', { infer: true }),
     credentials: true,
+    // The browser hides it otherwise, and it has the name of the file.
+    exposedHeaders: ['Content-Disposition'],
   });
 
   // Real client IP behind the hosting's proxy (rate limits, activity log).

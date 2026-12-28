@@ -1,5 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import type { RequestOrigin } from '../activity-log/activity-log.service.js';
+import type {
+  DataChange,
+  RequestOrigin,
+} from '../activity-log/activity-log.service.js';
 import { PERMISSIONS } from '../auth/permissions.js';
 import type { SessionUser } from '../auth/session-user.js';
 import {
@@ -51,6 +54,7 @@ import {
   findDuplicate,
   findKnownPerson,
 } from './known-person.js';
+import { personalChanges } from './personal-changes.js';
 
 export interface ClosureItem {
   id: string;
@@ -180,6 +184,7 @@ export class AdmissionsService {
       );
       let confirmed = admission.personConfirmed;
       let duplicate: Duplicate | null = null;
+      let corrected: DataChange[] = [];
       const dni = section.questions.find((q) => q.field === 'NATIONAL_ID');
       if (dni) {
         const changed = changes.findIndex((c) => c.questionId === dni.id);
@@ -187,7 +192,15 @@ export class AdmissionsService {
           const value = changes[changed]!.value;
           duplicate = value ? await findDuplicate(tx, value, id) : null;
           if (duplicate) changes.splice(changed, 1);
-          else confirmed = false;
+          else {
+            confirmed = false;
+            // Loading it the first time isn't correcting it.
+            if (answers.get(dni.id)) {
+              corrected = personalChanges(section, answers, [
+                changes[changed]!,
+              ]);
+            }
+          }
         }
       }
       changes.forEach((c) => answers.set(c));
@@ -223,7 +236,12 @@ export class AdmissionsService {
         where: { id },
         data: { ...summaryOf(sections, answers), personConfirmed: confirmed },
       });
-      return { section, duplicate, usedKnownPerson: known !== null };
+      return {
+        section,
+        duplicate,
+        corrected,
+        usedKnownPerson: known !== null,
+      };
     });
 
     const admission = await this.access.find(id);
@@ -234,6 +252,16 @@ export class AdmissionsService {
       'admission_section_saved',
       result.section.title,
     );
+    if (result.corrected.length > 0) {
+      await this.access.log(
+        admission,
+        user,
+        origin,
+        'admission_national_id_corrected',
+        undefined,
+        result.corrected,
+      );
+    }
     if (result.usedKnownPerson) {
       await this.access.log(admission, user, origin, 'known_person_used');
     }

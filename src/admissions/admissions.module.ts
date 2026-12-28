@@ -19,5 +19,6 @@ import { PatientFormService } from './patient-form.service.js';
     AdmissionOutcomeService,
     PatientFormService,
   ],
+  exports: [AdmissionAccessService],
 })
 export class AdmissionsModule {}

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   ActivityLogService,
+  type DataChange,
   type RequestOrigin,
 } from '../activity-log/activity-log.service.js';
 import type { SessionUser } from '../auth/session-user.js';
@@ -52,6 +53,7 @@ import {
   sectionItem,
 } from './form-sections.js';
 import { shareAnswers, updatePatient } from './patient-data.js';
+import { personalChanges } from './personal-changes.js';
 
 /** GET /patients/:id/form (HU-16). */
 export interface PatientFormPage {
@@ -78,6 +80,12 @@ interface Attempt {
   user: SessionUser;
   origin: RequestOrigin;
   action: string;
+}
+
+/** What a change leaves in the activity log. */
+interface Saved {
+  title: string;
+  changes?: DataChange[];
 }
 
 /** What the viewer has in front, read again inside every change. */
@@ -141,7 +149,9 @@ export class PatientFormService {
           (a) => answers.get(a.questionId, a.entry) !== a.value,
         );
         this.refuseLocked(section, changes, user);
-        if (changes.length === 0) return section.title;
+        const { title } = section;
+        if (changes.length === 0) return { title };
+        const personal = personalChanges(section, answers, changes);
 
         const answeredAt = new Date();
         await tx.admissionAnswer.createMany({
@@ -170,7 +180,7 @@ export class PatientFormService {
           answers,
           changed,
         );
-        return section.title;
+        return { title, changes: personal };
       },
     );
   }
@@ -188,7 +198,7 @@ export class PatientFormService {
       { user, origin, action: 'patient_form_section_added' },
       async (tx, { admission, sections }) => {
         await addSection(tx, admission, sections, input, user.id);
-        return input.title;
+        return { title: input.title };
       },
     );
   }
@@ -204,26 +214,35 @@ export class PatientFormService {
       patientId,
       admissionId,
       { user, origin, action: 'patient_form_section_removed' },
-      async (tx, { sections, answers }) =>
-        (await removeSection(tx, sections, sectionId, answers, user.id)).title,
+      async (tx, { sections, answers }) => {
+        const { title } = await removeSection(
+          tx,
+          sections,
+          sectionId,
+          answers,
+          user.id,
+        );
+        return { title };
+      },
     );
   }
 
   /**
    * Runs a change holding the patient's row, so two people don't cross, and
-   * logs the title of the section it returns: never what was written.
+   * logs what it returns: the title of the section and the personal data
+   * that changed, never what was said in the interview.
    */
   private async change(
     patientId: string,
     admissionId: string,
     attempt: Attempt,
-    run: (tx: Tx, view: View) => Promise<string>,
+    run: (tx: Tx, view: View) => Promise<Saved>,
   ): Promise<PatientFormPage> {
     const { user } = attempt;
     const before = await this.authorize(patientId, admissionId, attempt, true);
-    let title: string;
+    let saved: Saved;
     try {
-      title = await this.prisma.$transaction(async (tx) => {
+      saved = await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM patient WHERE id = ${patientId}::uuid FOR UPDATE`;
         // Their treatment may have been closed while waiting.
         const view = await this.view(tx, patientId, admissionId, user);
@@ -240,7 +259,7 @@ export class PatientFormService {
       }
       throw err;
     }
-    await this.log(patientId, before.admission, attempt, 'success', title);
+    await this.log(patientId, before.admission, attempt, 'success', saved);
     const view = await this.view(this.prisma, patientId, admissionId, user);
     if (!view) throw patientForbidden();
     return this.pageOf(view, user);
@@ -385,7 +404,7 @@ export class PatientFormService {
     admission: FullAdmission | null,
     { user, origin, action }: Attempt,
     outcome: 'success' | 'denied',
-    details?: string,
+    saved?: Saved,
   ): Promise<void> {
     await this.activityLog.recordBestEffort({
       ...actorOf(user, origin),
@@ -394,7 +413,8 @@ export class PatientFormService {
       entityId: admission?.id,
       patientId,
       outcome,
-      details,
+      details: saved?.title,
+      changes: saved?.changes,
     });
   }
 }

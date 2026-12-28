@@ -39,5 +39,6 @@ import { TreatmentService } from './treatment.service.js';
     EvolutionsService,
     TreatmentService,
   ],
+  exports: [RecordAccessService],
 })
 export class ClinicalRecordsModule {}
