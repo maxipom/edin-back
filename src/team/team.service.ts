@@ -18,6 +18,7 @@ import type { SessionUser } from '../auth/session-user.js';
 import type { Env } from '../config/env.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { MailSender } from '../mail/mail-sender.js';
+import { endAccesses } from '../clinical-records/record-readers.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { invitationEmail } from './invitation-email.js';
 import { AreasService, type Option } from '../areas/areas.service.js';
@@ -233,6 +234,8 @@ export class TeamService {
         where: { userId, endedAt: null },
         data: { endedAt: now, endReason: 'USER_DISABLED' },
       });
+      // What they were let read (HU-30): enabling them doesn't bring it back.
+      await endAccesses(tx, { readerId: userId }, 'USER_DISABLED', actor.id);
       await this.activityLog.record(
         {
           actorId: actor.personId,

@@ -1,5 +1,8 @@
 name: Claude Code
 
+# Answers @claude mentions. Claude can read the code and comment: it can't
+# push. The action already ignores whoever can't write to this repository.
+
 on:
   issue_comment:
     types: [created]
@@ -18,15 +21,15 @@ jobs:
       (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
       (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
-      pull-requests: read
-      issues: read
-      id-token: write
+      pull-requests: write # To comment
+      issues: write # To comment
       actions: read # Required for Claude to read CI results on PRs
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 1
 
@@ -35,6 +38,11 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # With the built-in token Claude has only the permissions above.
+          # Without it, the action asks for the Claude GitHub App's token
+          # (that's what id-token: write was for), which can also push code
+          # and change workflows.
+          github_token: ${{ secrets.GITHUB_TOKEN }}
 
           # This is an optional setting that allows Claude to read CI results on PRs
           additional_permissions: |

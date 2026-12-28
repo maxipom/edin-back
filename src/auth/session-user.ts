@@ -86,6 +86,7 @@ const HOME_BY_PERMISSION: [Permission, string][] = [
   ['dashboard.view', '/dashboard'],
   ['team.view', '/team'],
   ['records.treat', '/my-patients'],
+  ['admissions.register', '/admissions'],
   ['roles.manage', '/roles'],
 ];
 

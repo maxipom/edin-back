@@ -124,8 +124,9 @@ export class PasswordResetService {
 
   /**
    * Saves the new password (criteria 8 and 9). The old one stops working,
-   * a paused login is unlocked, and every open session of the person is
-   * closed except the one in this browser, if it is theirs (criterion 10).
+   * paused login and signing are unlocked, and every open session of the
+   * person is closed except the one in this browser, if it is theirs
+   * (criterion 10).
    */
   async reset(
     token: string,
@@ -168,7 +169,13 @@ export class PasswordResetService {
       const now = new Date();
       await tx.user.update({
         where: { id: user.id },
-        data: { passwordHash, failedAttempts: 0, passwordLockedAt: null },
+        data: {
+          passwordHash,
+          failedAttempts: 0,
+          passwordLockedAt: null,
+          signingFailedAttempts: 0,
+          signingLockedAt: null,
+        },
       });
       await tx.passwordReset.update({
         where: { id: reset.id },

@@ -14,6 +14,8 @@ import {
   PrismaClient,
   type UserStatus,
 } from '../src/generated/prisma/client.js';
+import { seedAdmissions, seedPatientForms } from './seed-admissions.js';
+import { seedClinicalRecords } from './seed-clinical.js';
 
 if (process.env['NODE_ENV'] === 'production') {
   throw new Error('The test seed must not run in production.');
@@ -55,6 +57,13 @@ const USERS: {
     status: 'ACTIVE',
     roles: ['Terapeuta'],
     areas: ['Psicología'],
+  },
+  {
+    email: 'admision@edin.test',
+    firstName: 'Inés',
+    lastName: 'Molina',
+    status: 'ACTIVE',
+    roles: ['Admisión'],
   },
   {
     email: 'coordinacion@edin.test',
@@ -103,6 +112,8 @@ async function main() {
       passwordHash: u.status === 'INVITATION_PENDING' ? null : passwordHash,
       failedAttempts: 0,
       passwordLockedAt: null,
+      signingFailedAttempts: 0,
+      signingLockedAt: null,
     };
     const user = await prisma.user.upsert({
       where: { email: u.email },
@@ -133,6 +144,9 @@ async function main() {
     }
     console.log(`✔ ${u.email} (${u.status.toLowerCase()})`);
   }
+  await seedClinicalRecords(prisma);
+  await seedAdmissions(prisma);
+  await seedPatientForms(prisma);
   console.log(`Test users' password: ${PASSWORD}`);
 }
 

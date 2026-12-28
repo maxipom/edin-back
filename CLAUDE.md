@@ -31,13 +31,42 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - Tests con Vitest (`vi.fn()`, no `jest.fn()`): unitarios al lado del código (`*.spec.ts`), e2e en `test/` (`*.e2e-spec.ts`, necesitan Postgres levantado). Los e2e usan su propia base (`<base>_test`, la crea y migra `test/global-setup.ts`): nunca correrlos contra la de desarrollo.
 - Lint con oxlint, formato con Prettier (comillas simples, trailing commas).
 
+## Historias clínicas (`src/clinical-records/`)
+
+- Quién ve qué: `clinical-access.ts`. `records.view_all` (Dirección) ve todo; `records.treat` solo las historias que tiene a cargo. El filtro va en la consulta, no después: lo que no se trae no se puede filtrar mal.
+- `Document.areaId` vacío = documento general del paciente. Al crear uno de un área, guardarla siempre: sin área lo ven todos sus terapeutas.
+- Estado de una historia: `clinical_record.closed_at`. Se escribe en la misma transacción que su fila en `clinical_record_closure` (motivo, quién, reapertura). El diagnóstico vigente es la última fila de `diagnosis`.
+- Reglas que cuida la base (índices parciales y triggers, solo en la migración): una historia abierta por paciente y área, un borrador por historia, nada firmado se edita, y ninguna fila de paciente, historia, evolución, sección o documento se borra (un borrador se descarta con `discarded_at`).
+- Todo lo que escribe en una historia pasa por `RecordAccessService.change()`: chequea permiso, toma la fila de la historia (`FOR UPDATE`) y vuelve a chequear adentro. Así cerrar, firmar y guardar el borrador se esperan entre sí.
+- Borradores (`drafts.service.ts`): cada guardado manda la `version` sobre la que se escribió; si ya cambió, 409 `DRAFT_CHANGED` y no se pisa nada. Solo su autor sabe que existe. Textos en Markdown.
+- Firma (`src/signatures/`): `verify()` va antes de la transacción (un intento fallido queda contado aunque no se firme nada) y `sign()` adentro. Se pide contraseña solo si la sesión entró con Google y todavía no la escribió (`session.password_verified_at`). Cinco errores pausan la firma, no la sesión.
+- No cambiar `evolutionHash` ni `noteHash` (`evolution-content.ts`): las firmas anteriores parecerían alteradas.
+- Conflictos: 409 con un código (`RECORD_CLOSED`, `DRAFT_PENDING`, `AREA_TAKEN`…); el texto lo pone el front.
+- Registro de actividad: las lecturas usan `recordBestEffort` (también las que solo piden más evoluciones); la firma y la copia usan `record(evento, tx)` en la misma transacción. Nunca guardar textos clínicos en `details`.
+- Abrir otra historia sin admisión (HU-57): `new-records.service.ts`, solo `records.manage`. Áreas y terapeutas disponibles: `area-therapists.ts`, el mismo listado que al asignar.
+- Leer una historia ajena (HU-30): `record-readers.ts`. Un acceso (`record_access`) vale hasta `expires_on` inclusive, si no se quitó y si quien lee todavía tiene una historia abierta de ese paciente; las tres cosas se miran en la consulta. `openableRecords()` (propias y prestadas) va solo donde se lee: todo lo demás sigue con `readableRecords()`. Quien lee no ve el motivo de cierre.
+- Datos de prueba: `prisma/clinical-fixtures.ts` (seed y e2e).
+
+## Admisiones (`src/admissions/`)
+
+- Las fichas son datos: `form_template` (modelo y versión) → secciones → preguntas, cargadas por migración. Las de hoy son provisorias (HU-64): las reales van como versión 2 en otra migración, sin tocar la 1. El código solo conoce las preguntas con `field`.
+- `admission-form.ts` tiene las reglas sin base de datos: qué está completo, qué valores se aceptan, cómo se parte el nombre. Las columnas de resumen de `admission` (`full_name` a `ready`) salen siempre de `summaryOf()`.
+- Respuestas: solo se agregan filas y vale la última (trigger). Al asignar, la ficha queda como estaba en `assigned_at` (la "foto").
+- Todo cambio pasa por `AdmissionAccessService.change()`: toma la fila y, si choca con un índice único, corre una vez más. Si ya se asignó o cerró: 409 `ADMISSION_CHANGED`.
+- El paciente se crea recién al asignar. Un DNI no puede estar en dos admisiones en curso (índice parcial). Si EDIN ya tiene a la persona (`known-person.ts`), pregunta antes de usar sus datos y nunca dice si está en tratamiento.
+- El navegador manda solo las respuestas que cambiaron, así dos personas no se pisan.
+- Secciones agregadas para una persona (HU-16): `form_section` con `admission_id` en vez de `template_id`. Usar siempre `sectionsOf()` (`form-sections.ts`), nunca `template.sections` directo.
+- Ficha del paciente (`patient-form.service.ts`, `/patients/:id/form`): la misma admisión con las últimas respuestas; Admisión sigue viendo la foto. Quién ve cuál: `clinical-records/patient-forms.ts`. Cada cambio toma la fila del paciente, actualiza `person`, `patient` y contactos, y copia los datos personales a sus otras fichas (`patient-data.ts`). Después de asignar, DNI y nacimiento los cambia solo Dirección.
+- Una sección agregada después de asignar la ven solo quien la creó y Dirección: ningún error ni conteo puede delatarla.
+- Datos de prueba: `prisma/admission-fixtures.ts`.
+
 ## Comandos
 
 - `npm run db:up` → Postgres local (docker-compose).
 - `npm run start:dev` → back en http://localhost:3000; `GET /health` chequea la base.
 - `npm test`, `npm run test:e2e`, `npm run lint`, `npm run typecheck`.
 - `npm run db:migrate` → nueva migración tras cambiar `prisma/schema.prisma`.
-- `npm run db:seed` → usuarios de prueba (`prisma/seed.ts`); también destraba los bloqueados.
+- `npm run db:seed` → usuarios, pacientes e historias de prueba (`prisma/seed.ts`); también destraba los bloqueados.
 
 ## Documentación de Nest y Prisma
 

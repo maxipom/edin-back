@@ -9,7 +9,10 @@ const base = {
   status: 'ACTIVE' as const,
   failedAttempts: 0,
   passwordLockedAt: null,
+  signingFailedAttempts: 0,
+  signingLockedAt: null,
   disabledAt: null,
+  licenseNumber: null,
   createdAt: new Date(),
   updatedAt: new Date(),
   person: {
@@ -18,6 +21,12 @@ const base = {
     lastName: 'Medina',
     preferredName: null,
     pronouns: null,
+    nationalId: null,
+    birthDate: null,
+    phone: null,
+    email: null,
+    address: null,
+    city: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   },
@@ -87,6 +96,17 @@ describe('toSessionUser', () => {
     );
     expect(user.homePath).toBe('/team');
     expect(user.permissions).toEqual(['team.view']);
+  });
+
+  it('Admisión, without a home of its own, starts in "Admisiones"', () => {
+    const user = toSessionUser(
+      {
+        ...base,
+        roles: [role('Admisión', 4, null, ['ADMISSIONS_REGISTER'])],
+      },
+      null,
+    );
+    expect(user.homePath).toBe('/admissions');
   });
 
   it('uses the preferred name when there is one', () => {

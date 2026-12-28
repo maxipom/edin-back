@@ -48,6 +48,8 @@ export async function prepareMember(
       passwordHash,
       failedAttempts: 0,
       passwordLockedAt: null,
+      signingFailedAttempts: 0,
+      signingLockedAt: null,
       disabledAt: status === 'DISABLED' ? new Date() : null,
       // Names given by the test win over what an earlier run left.
       ...(names.firstName || names.lastName
