@@ -26,6 +26,7 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - TypeScript estricto (`strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, etc.). No relajar flags para que compile.
 - Prisma 7 con el generador `prisma-client`: el cliente se genera en `src/generated/prisma` (ignorado por git) y se importa desde `../generated/prisma/client.js`. La conexión usa el driver adapter `@prisma/adapter-pg`. La URL del CLI está en `prisma.config.ts`.
 - Un solo `PrismaService` (en `PrismaModule`, global). Nunca `new PrismaClient()` en otro lado.
+- Una transacción se corta a los 5 s. `LONG_TRANSACTION` (20 s) es solo para asignar terapeuta y guardar la ficha del paciente: tiene tomada una fila que otros esperan.
 - Configuración con `@nestjs/config`; toda variable nueva se agrega al esquema Zod de `src/config/env.ts` y a `.env.example`. Leerlas con `ConfigService<Env, true>`, no con `process.env`.
 - Un módulo de Nest por área funcional (`src/<modulo>/`), con controller, service y DTOs.
 - Tests con Vitest (`vi.fn()`, no `jest.fn()`): unitarios al lado del código (`*.spec.ts`), e2e en `test/` (`*.e2e-spec.ts`, necesitan Postgres levantado). Los e2e usan su propia base (`<base>_test`, la crea y migra `test/global-setup.ts`): nunca correrlos contra la de desarrollo.

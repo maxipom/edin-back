@@ -234,7 +234,8 @@ describe('Ficha del paciente (e2e)', () => {
 
   describe('DNI y fecha de nacimiento', () => {
     it('the treating therapist changes them too', async () => {
-      const p = await patientOf();
+      const old = uniqueDni();
+      const p = await patientOf({ values: { NATIONAL_ID: old } });
       const dni = uniqueDni();
       const res = await save(p, { NATIONAL_ID: dni, BIRTH_DATE: '1990-01-01' });
       expect(res.status).toBe(200);
@@ -244,6 +245,20 @@ describe('Ficha del paciente (e2e)', () => {
       });
       expect(person.nationalId).toBe(dni);
       expect(person.birthDate?.toISOString()).toContain('1990-01-01');
+      // Who the person was before, and since when they're another one.
+      const changes = await prisma.activityChange.findMany({
+        where: { activity: { patientId: p.patientId } },
+        orderBy: { position: 'asc' },
+      });
+      const digits = (dni: string | null) => dni?.replaceAll('.', '');
+      expect([digits(changes[0]!.before), digits(changes[0]!.after)]).toEqual([
+        old,
+        dni,
+      ]);
+      expect([changes[1]!.before, changes[1]!.after]).toEqual([
+        '01/03/1992',
+        '01/01/1990',
+      ]);
     });
 
     it('are corrected, never emptied', async () => {
@@ -464,10 +479,12 @@ describe('Ficha del paciente (e2e)', () => {
       .get(`/patients/${first.patientId}/form?admission=${id}`)
       .expect(403);
 
-    await save(first, { PHONE: '11 8888-8888' });
+    const newDni = uniqueDni();
+    await save(first, { PHONE: '11 8888-8888', NATIONAL_ID: newDni });
     const his = await formOf(first.patientId, other);
     expect(his.admissionId).toBe(id);
     expect(valueIn(his.sections, 'PHONE')).toBe('11 8888-8888');
+    expect(valueIn(his.sections, 'NATIONAL_ID')).toBe(newDni);
     expect((await formOf(first.patientId, director)).forms).toHaveLength(2);
   });
 

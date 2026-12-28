@@ -148,8 +148,8 @@ export function readSection(
 
 /**
  * "+ Agregar sección" (HU-16, criteria 4 to 6): last, optional, and only in
- * this person's form. `shown` are the sections they see: in Admisión, not
- * the ones added after assigning.
+ * this person's form. `shown` are the sections they see: from the patient's
+ * page, all of them; in Admisión, not the ones added after assigning.
  */
 export async function addSection(
   tx: Tx,
