@@ -43,7 +43,8 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - No cambiar `evolutionHash` ni `noteHash` (`evolution-content.ts`): las firmas anteriores parecerían alteradas.
 - Conflictos: 409 con un código (`RECORD_CLOSED`, `DRAFT_PENDING`, `AREA_TAKEN`…); el texto lo pone el front.
 - Registro de actividad: las lecturas usan `recordBestEffort` (también las que solo piden más evoluciones); la firma y la copia usan `record(evento, tx)` en la misma transacción. Nunca guardar textos clínicos en `details`.
-- Abrir otra historia sin admisión (HU-57): `new-records.service.ts`, solo `records.manage`. Áreas y terapeutas disponibles: `area-therapists.ts`, el mismo listado que al asignar.
+- Listados paginados (evoluciones, admisiones, registro general): `page`, `pageSize` y el total; la página se acota con `shownPage()` (`src/common/pages.ts`).
+- Abrir otra historia sin admisión (HU-57): `new-records.service.ts`, solo `records.manage`. Las opciones traen también la última cerrada del área, para ofrecer reabrirla. Áreas y terapeutas disponibles: `area-therapists.ts`, el mismo listado que al asignar.
 - Leer una historia ajena (HU-30): `record-readers.ts`. Un acceso (`record_access`) vale hasta `expires_on` inclusive, si no se quitó y si quien lee todavía tiene una historia abierta de ese paciente; las tres cosas se miran en la consulta. `openableRecords()` (propias y prestadas) va solo donde se lee: todo lo demás sigue con `readableRecords()`. Quien lee no ve el motivo de cierre.
 - Datos de prueba: `prisma/clinical-fixtures.ts` (seed y e2e).
 
@@ -56,8 +57,8 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - El paciente se crea recién al asignar. Un DNI no puede estar en dos admisiones en curso (índice parcial). Si EDIN ya tiene a la persona (`known-person.ts`), pregunta antes de usar sus datos y nunca dice si está en tratamiento.
 - El navegador manda solo las respuestas que cambiaron, así dos personas no se pisan.
 - Secciones agregadas para una persona (HU-16): `form_section` con `admission_id` en vez de `template_id`. Usar siempre `sectionsOf()` (`form-sections.ts`), nunca `template.sections` directo.
-- Ficha del paciente (`patient-form.service.ts`, `/patients/:id/form`): la misma admisión con las últimas respuestas; Admisión sigue viendo la foto. Quién ve cuál: `clinical-records/patient-forms.ts`. Cada cambio toma la fila del paciente, actualiza `person`, `patient` y contactos, y copia los datos personales a sus otras fichas (`patient-data.ts`). Después de asignar, DNI y nacimiento los cambia solo Dirección.
-- Una sección agregada después de asignar la ven solo quien la creó y Dirección: ningún error ni conteo puede delatarla.
+- Ficha del paciente (`patient-form.service.ts`, `/patients/:id/form`): la misma admisión con las últimas respuestas; Admisión sigue viendo la foto. Quién ve cuál: `clinical-records/patient-forms.ts`. Cada cambio toma la fila del paciente, actualiza `person`, `patient` y contactos, y copia los datos personales a sus otras fichas (`patient-data.ts`). DNI y nacimiento los corrige cualquiera que edite la ficha, pero no se pueden vaciar.
+- Una sección agregada después de asignar la ven todos los que abren la ficha del paciente; Admisión no, porque sigue viendo la foto.
 - Datos de prueba: `prisma/admission-fixtures.ts`.
 
 ## Copias (`src/copies/`)
