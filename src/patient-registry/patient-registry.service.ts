@@ -51,8 +51,6 @@ interface PersonRow {
   id: string;
   name: string;
   age: number | null;
-  nationalId: string | null;
-  phone: string | null;
 }
 
 /** "En tratamiento" (HU-21, criterion 4): a line for each open record. */
@@ -117,7 +115,11 @@ const patientSelect = {
   id: true,
   modality: true,
   person: true,
-  copyRequests: { where: { status: 'PENDING' }, select: { askedAt: true } },
+  copyRequests: {
+    where: { status: 'PENDING' },
+    orderBy: { createdAt: 'asc' },
+    select: { createdAt: true },
+  },
   clinicalRecords: {
     orderBy: [{ openedAt: 'asc' }, { createdAt: 'asc' }],
     select: {
@@ -154,8 +156,8 @@ export class PatientRegistryService {
   ) {}
 
   /**
-   * It names everyone's therapist and shows contacts: besides the registry,
-   * it takes seeing every record. Admisión and Secretaría hold only the
+   * It names everyone's therapist: besides the registry, it takes seeing
+   * every record. Admisión and Secretaría hold only the
    * first permission.
    */
   async authorize(user: SessionUser, origin: RequestOrigin): Promise<void> {
@@ -224,11 +226,7 @@ export class PatientRegistryService {
     const found = {
       TREATMENT: treatment.filter((p) => matches(p, search)),
       // They have no area nor therapist yet: those filters don't apply.
-      ADMISSION: admissions.filter(
-        (a) =>
-          matchesText(a, search.q) &&
-          (!search.modality || a.modality === search.modality),
-      ),
+      ADMISSION: admissions.filter((a) => matchesText(a, search.q)),
       CLOSED: closed.filter((p) => matches(p, search)),
     };
     const total = found[search.tab].length;
@@ -251,13 +249,11 @@ export class PatientRegistryService {
         name: p.name,
         age:
           person.birthDate && ageOn(isoDay(person.birthDate), centerDay(now)),
-        nationalId: p.nationalId,
-        phone: person.phone,
         copyDueAt: p.copyDueAt && p.copyDueAt.toISOString(),
       };
     };
 
-    const admission = await this.admissionRows(
+    const admission = admissionRows(
       cut('ADMISSION', () => {
         const all = found.ADMISSION;
         if (search.sort === 'NAME') return all.sort(byName);
@@ -281,7 +277,7 @@ export class PatientRegistryService {
       totals: {
         inTreatment: treatment.length,
         overdue: count(treatment, (p) => openRecords(p).some((r) => r.overdue)),
-        pendingCopies: count(people, (p) => p.copyDueAt !== null),
+        pendingCopies: people.reduce((sum, p) => sum + p.pendingCopies, 0),
         withoutTherapist: count(treatment, (p) =>
           openRecords(p).some((r) => !r.therapistActive),
         ),
@@ -336,39 +332,24 @@ export class PatientRegistryService {
       areas: areas.sort(byName),
     };
   }
-
-  private async admissionRows(
-    admissions: (Prisma.AdmissionGetPayload<{
-      include: { template: { select: { form: true } } };
-    }> & { name: string })[],
-  ): Promise<AdmissionPersonRow[]> {
-    if (admissions.length === 0) return [];
-    const phones = await this.prisma.admissionAnswer.findMany({
-      where: {
-        admissionId: { in: admissions.map((a) => a.id) },
-        question: { field: 'PHONE' },
-      },
-      orderBy: { answeredAt: 'desc' },
-      // The answer in force of each one.
-      distinct: ['admissionId'],
-      select: { admissionId: true, value: true },
-    });
-    const phoneOf = new Map(phones.map((p) => [p.admissionId, p.value]));
-    return admissions.map((a) => ({
-      id: a.id,
-      name: a.name,
-      age: admissionAge(a.birthDate),
-      nationalId: a.nationalId,
-      phone: phoneOf.get(a.id) ?? null,
-      modality: a.modality,
-      form: a.template.form,
-      judicial: a.judicial,
-      ready: a.ready,
-      completedSections: a.completedSections,
-      totalSections: a.totalSections,
-    }));
-  }
 }
+
+const admissionRows = (
+  admissions: (Prisma.AdmissionGetPayload<{
+    include: { template: { select: { form: true } } };
+  }> & { name: string })[],
+): AdmissionPersonRow[] =>
+  admissions.map((a) => ({
+    id: a.id,
+    name: a.name,
+    age: admissionAge(a.birthDate),
+    modality: a.modality,
+    form: a.template.form,
+    judicial: a.judicial,
+    ready: a.ready,
+    completedSections: a.completedSections,
+    totalSections: a.totalSections,
+  }));
 
 function toPerson(
   p: PatientRow,
@@ -378,6 +359,7 @@ function toPerson(
   today: string,
 ): RegistryPerson {
   const { person } = p;
+  // The one due soonest.
   const [copy] = p.copyRequests;
   return {
     patientId: p.id,
@@ -387,7 +369,8 @@ function toPerson(
     ),
     nationalId: person.nationalId,
     modality: p.modality,
-    copyDueAt: withCopies && copy ? dueAt(copy.askedAt) : null,
+    copyDueAt: withCopies && copy ? dueAt(copy.createdAt) : null,
+    pendingCopies: withCopies ? p.copyRequests.length : 0,
     records: p.clinicalRecords.map((r) => {
       const [evolution] = r.evolutions;
       const [closure] = r.closures;

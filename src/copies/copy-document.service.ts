@@ -14,6 +14,7 @@ import { sectionsOf } from '../admissions/form-sections.js';
 import { insuranceLine } from '../admissions/known-person.js';
 import { dottedDni, slashDate } from '../admissions/personal-changes.js';
 import { notFound } from '../clinical-records/clinical-access.js';
+import { formOfRecord } from '../clinical-records/patient-forms.js';
 import { centerDay, isoDay } from '../clinical-records/clinical-dates.js';
 import type {
   DiagnosisStatus,
@@ -40,7 +41,6 @@ export interface PrintedSignature {
 export type Entry = {
   /** "YYYY-MM-DD": the order of the copy. */
   day: string;
-  area: string;
 } & (
   | {
       type: 'evolution';
@@ -59,7 +59,10 @@ export type Entry = {
     }
 );
 
-/** Everything of a patient, as the copy tells it (HU-29, criterion 8). */
+/**
+ * One clinical record, as its copy tells it (HU-29, criterion 8). Nothing
+ * here can say that the patient has others.
+ */
 export interface PatientDossier {
   /** Legal names: this is for the court, not for a screen (criterion 9). */
   legalName: string;
@@ -68,10 +71,10 @@ export interface PatientDossier {
   preferredName: string | null;
   nationalId: string | null;
   birthDate: string | null;
-  records: { area: string; therapistName: string; periods: string }[];
+  record: { area: string; therapistName: string; periods: string };
   personal: Field[];
   forms: FormBlock[];
-  /** Oldest first, all the areas together. */
+  /** Oldest first. */
   entries: Entry[];
 }
 
@@ -104,92 +107,85 @@ export class CopyDocumentService {
     private readonly admissions: AdmissionAccessService,
   ) {}
 
-  async dossier(patientId: string): Promise<PatientDossier> {
-    const patient = await this.prisma.patient.findUnique({
-      where: { id: patientId },
+  async dossier(recordId: string): Promise<PatientDossier> {
+    const record = await this.prisma.clinicalRecord.findUnique({
+      where: { id: recordId },
       include: {
-        person: true,
-        contacts: {
-          where: { active: true },
-          orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
-          include: { person: true },
+        area: { select: { name: true } },
+        therapist: { select: { person: true } },
+        closures: { orderBy: { closedAt: 'asc' } },
+        diagnoses: {
+          orderBy: { recordedAt: 'asc' },
+          include: { recordedBy: { select: { person: true } } },
         },
-        admissions: {
-          where: { assignedAt: { not: null } },
-          orderBy: { assignedAt: 'asc' },
-          select: { id: true },
-        },
-        clinicalRecords: {
-          orderBy: [{ openedAt: 'asc' }, { createdAt: 'asc' }],
+        evolutions: {
+          where: { signatureId: { not: null } },
           include: {
-            area: { select: { name: true } },
-            therapist: { select: { person: true } },
-            closures: { orderBy: { closedAt: 'asc' } },
-            diagnoses: {
-              orderBy: { recordedAt: 'asc' },
-              include: { recordedBy: { select: { person: true } } },
+            signature: { select: signatureSelect },
+            sections: { orderBy: { position: 'asc' } },
+            notes: {
+              orderBy: { createdAt: 'asc' },
+              include: { signature: { select: signatureSelect } },
             },
-            evolutions: {
-              where: { signatureId: { not: null } },
-              include: {
-                signature: { select: signatureSelect },
-                sections: { orderBy: { position: 'asc' } },
-                notes: {
-                  orderBy: { createdAt: 'asc' },
-                  include: { signature: { select: signatureSelect } },
-                },
-              },
+          },
+        },
+        patient: {
+          include: {
+            person: true,
+            contacts: {
+              where: { active: true },
+              orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+              include: { person: true },
+            },
+            admissions: {
+              where: { assignedAt: { not: null } },
+              orderBy: { assignedAt: 'desc' },
+              select: { id: true, assignedAt: true, clinicalRecordId: true },
             },
           },
         },
       },
     });
-    if (!patient) throw notFound();
+    if (!record) throw notFound();
+    const { patient } = record;
     const { person } = patient;
 
-    const entries = patient.clinicalRecords
-      .flatMap((r): (Entry & { at: Date })[] => [
-        ...r.evolutions.map((e) => ({
-          type: 'evolution' as const,
-          day: isoDay(e.sessionDate),
-          at: e.signature!.signedAt,
-          area: r.area.name,
-          therapistName: e.signature!.signerName,
-          modality: e.modality,
-          sections: e.sections.filter((s) => s.text.trim() !== ''),
-          signature: e.signature!,
-          notes: e.notes,
-        })),
-        ...r.diagnoses.map((d) => ({
-          type: 'diagnosis' as const,
-          day: centerDay(d.recordedAt),
-          at: d.recordedAt,
-          area: r.area.name,
-          status: d.status,
-          text: d.text,
-          recordedByName: legalName(d.recordedBy.person),
-          licenseNumber: d.licenseNumber,
-        })),
-      ])
-      .sort(
-        (a, b) => a.day.localeCompare(b.day) || a.at.getTime() - b.at.getTime(),
-      );
+    const entries = [
+      ...record.evolutions.map((e) => ({
+        type: 'evolution' as const,
+        day: isoDay(e.sessionDate),
+        at: e.signature!.signedAt,
+        therapistName: e.signature!.signerName,
+        modality: e.modality,
+        sections: e.sections.filter((s) => s.text.trim() !== ''),
+        signature: e.signature!,
+        notes: e.notes,
+      })),
+      ...record.diagnoses.map((d) => ({
+        type: 'diagnosis' as const,
+        day: centerDay(d.recordedAt),
+        at: d.recordedAt,
+        status: d.status,
+        text: d.text,
+        recordedByName: legalName(d.recordedBy.person),
+        licenseNumber: d.licenseNumber,
+      })),
+    ].sort(
+      (a, b) => a.day.localeCompare(b.day) || a.at.getTime() - b.at.getTime(),
+    );
 
-    const forms: FormBlock[] = [];
-    for (const { id } of patient.admissions) {
-      forms.push(...(await this.formsOf(id)));
-    }
+    const form = formOfRecord(patient.admissions, record);
     return {
       legalName: legalName(person),
       sortName: `${person.lastName} ${person.firstName}`.trim(),
       preferredName: person.preferredName,
       nationalId: person.nationalId && dottedDni(person.nationalId),
       birthDate: person.birthDate && slashDate(isoDay(person.birthDate)),
-      records: patient.clinicalRecords.map((r) => ({
-        area: r.area.name,
-        therapistName: legalName(r.therapist.person),
-        periods: periodsOf(isoDay(r.openedAt), r.closures),
-      })),
+      record: {
+        area: record.area.name,
+        therapistName: legalName(record.therapist.person),
+        periods: periodsOf(isoDay(record.openedAt), record.closures),
+      },
       personal: withValue([
         ['Pronombres', person.pronouns],
         ['Teléfono', person.phone],
@@ -212,7 +208,7 @@ export class CopyDocumentService {
             .join(' · '),
         ]),
       ]),
-      forms,
+      forms: form ? await this.formsOf(form.id) : [],
       entries,
     };
   }

@@ -72,7 +72,7 @@ export class CopyRequestsService {
         },
       );
     } catch (err) {
-      // The index of one pending per patient. Theirs or someone else's: the
+      // The index of one pending per record. Theirs or someone else's: the
       // answer is the same, so it doesn't tell (criterion 5).
       if (
         err instanceof Prisma.PrismaClientKnownRequestError &&
@@ -181,8 +181,11 @@ export class CopyRequestsService {
             copyRequestEmail({
               to: d.email,
               firstName: shownFirstName(d.person),
-              dueAt: dueAt(request.askedAt),
-              link: new URL(`/patients/${request.patientId}`, front).toString(),
+              dueAt: dueAt(request.createdAt),
+              link: new URL(
+                `/clinical-records/${request.clinicalRecordId}`,
+                front,
+              ).toString(),
               logoUrl: new URL('/images/logo-edin.png', front).toString(),
             }),
           ),

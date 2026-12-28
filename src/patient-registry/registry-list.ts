@@ -37,8 +37,10 @@ export interface RegistryPerson {
   searchKey: string;
   nationalId: string | null;
   modality: SessionModality | null;
-  /** When the pending copy is due; null without one. */
+  /** When the first pending copy is due; null without one. */
   copyDueAt: Date | null;
+  /** One for each record that has one. */
+  pendingCopies: number;
   records: RegistryRecord[];
 }
 
@@ -78,7 +80,6 @@ export const lastClosed = (
 
 export const matches = (p: RegistryPerson, f: RegistrySearch) =>
   matchesText(p, f.q) &&
-  (!f.modality || p.modality === f.modality) &&
   // In treatment, the closed ones don't count: they aren't on the row.
   (openRecords(p).length > 0 ? openRecords(p) : p.records).some((r) =>
     matchesRecord(r, f),

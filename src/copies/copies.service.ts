@@ -10,7 +10,7 @@ import {
   actorOf,
   conflict,
   notFound,
-  patientForbidden,
+  recordForbidden,
 } from '../clinical-records/clinical-access.js';
 import { centerDay } from '../clinical-records/clinical-dates.js';
 import type { Tx } from '../clinical-records/record-access.service.js';
@@ -25,7 +25,7 @@ import { copyPdf } from './copy-pdf.js';
 import { issuesCopies } from './copy-request.js';
 import { resolveRequest } from './copy-requests.service.js';
 
-/** "Exportar historia clínica" (HU-29): the authenticated copy. */
+/** "Exportar historia clínica" (HU-29): the authenticated copy of one. */
 @Injectable()
 export class CopiesService {
   constructor(
@@ -36,11 +36,11 @@ export class CopiesService {
   ) {}
 
   async signer(
-    patientId: string,
+    recordId: string,
     session: ValidSession,
     origin: RequestOrigin,
   ): Promise<SignerView> {
-    await this.authorize(patientId, session.user, origin);
+    await this.authorize(recordId, session.user, origin);
     return this.signing.signer(session, 'copies');
   }
 
@@ -51,22 +51,22 @@ export class CopiesService {
    * are saved together or not at all.
    */
   async issue(
-    patientId: string,
+    recordId: string,
     input: IssueCopyInput,
     session: ValidSession,
     origin: RequestOrigin,
   ): Promise<{ file: Buffer; fileName: string }> {
     const { user } = session;
-    await this.authorize(patientId, user, origin);
+    const { patientId } = await this.authorize(recordId, user, origin);
     // Before asking for the password: this copy can't be made.
-    await this.requireSameRequest(this.prisma, patientId, input.copyRequestId);
+    await this.requireSameRequest(this.prisma, recordId, input.copyRequestId);
     const proof = await this.signing.verify(session, input.password, origin);
 
     const { name, role, licenseNumber } = await this.signing.signer(
       session,
       'copies',
     );
-    const patient = await this.document.dossier(patientId);
+    const patient = await this.document.dossier(recordId);
     const number = await this.nextNumber();
     const issuedAt = new Date();
     const day = centerDay(issuedAt);
@@ -74,7 +74,6 @@ export class CopiesService {
       code: copyCode(day, number),
       requester: input.requester,
       reason: input.reason,
-      askedAt: input.askedAt,
       signature: {
         signerName: name,
         signerRole: role,
@@ -85,10 +84,10 @@ export class CopiesService {
     const sha256 = createHash('sha256').update(file).digest('hex');
 
     await this.prisma.$transaction(async (tx) => {
-      // A new request points to the patient, so it waits for this copy: none
-      // can come in between the check and the commit.
-      await tx.$queryRaw`SELECT id FROM patient WHERE id = ${patientId}::uuid FOR UPDATE`;
-      await this.requireSameRequest(tx, patientId, input.copyRequestId);
+      // A new request takes this row too, so it waits for this copy: none can
+      // come in between the check and the commit.
+      await tx.$queryRaw`SELECT id FROM clinical_record WHERE id = ${recordId}::uuid FOR UPDATE`;
+      await this.requireSameRequest(tx, recordId, input.copyRequestId);
       const signature = await this.signing.sign(
         tx,
         session,
@@ -102,9 +101,9 @@ export class CopiesService {
         data: {
           number,
           patientId,
+          clinicalRecordId: recordId,
           copyRequestId: input.copyRequestId,
           requester: input.requester,
-          askedAt: input.askedAt,
           reason: input.reason,
           authorizationSeen: input.authorizationSeen,
           pages,
@@ -129,6 +128,7 @@ export class CopiesService {
           entity: 'issued_copy',
           entityId: copy.id,
           patientId,
+          clinicalRecordId: recordId,
           outcome: 'success',
           details: copyCode(day, number),
         },
@@ -137,7 +137,7 @@ export class CopiesService {
     });
     return {
       file,
-      fileName: `Historia clínica - ${patient.sortName} - ${day}.pdf`,
+      fileName: `Historia clínica - ${patient.sortName} - ${patient.record.area} - ${day}.pdf`,
     };
   }
 
@@ -148,11 +148,11 @@ export class CopiesService {
    */
   private async requireSameRequest(
     db: Pick<Tx, 'copyRequest'>,
-    patientId: string,
+    recordId: string,
     seen: string | null,
   ): Promise<void> {
     const pending = await db.copyRequest.findFirst({
-      where: { patientId, status: 'PENDING' },
+      where: { clinicalRecordId: recordId, status: 'PENDING' },
       select: { id: true },
     });
     if ((pending?.id ?? null) !== seen) throw conflict('COPY_REQUEST_CHANGED');
@@ -166,24 +166,25 @@ export class CopiesService {
   }
 
   private async authorize(
-    patientId: string,
+    recordId: string,
     user: SessionUser,
     origin: RequestOrigin,
-  ): Promise<void> {
-    const patient = await this.prisma.patient.findUnique({
-      where: { id: patientId },
-      select: { id: true },
+  ): Promise<{ patientId: string }> {
+    const record = await this.prisma.clinicalRecord.findUnique({
+      where: { id: recordId },
+      select: { id: true, patientId: true },
     });
-    if (patient && issuesCopies(user)) return;
+    if (record && issuesCopies(user)) return record;
     await this.activityLog.recordBestEffort({
       ...actorOf(user, origin),
       action: 'copy_issued',
-      entity: 'patient',
-      entityId: patient?.id,
-      patientId: patient?.id,
+      entity: 'clinical_record',
+      entityId: record?.id,
+      patientId: record?.patientId,
+      clinicalRecordId: record?.id,
       outcome: 'denied',
     });
-    throw issuesCopies(user) ? notFound() : patientForbidden();
+    throw issuesCopies(user) ? notFound() : recordForbidden();
   }
 }
 
