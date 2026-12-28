@@ -16,7 +16,6 @@ const copy: CopyDetails = {
   code: 'HC-2026-0014',
   requester: 'PATIENT',
   reason: 'Lo pide la obra social.',
-  askedAt: new Date('2026-12-20T13:00:00Z'),
   signature: { ...signature, signerName: 'Marta Ruiz' },
 };
 
@@ -26,13 +25,11 @@ const patient = (entries: PatientDossier['entries']): PatientDossier => ({
   preferredName: 'Lu',
   nationalId: '30.123.456',
   birthDate: '14/02/1990',
-  records: [
-    {
-      area: 'Psicología',
-      therapistName: 'Ana Suárez',
-      periods: 'desde el 04/02/2026',
-    },
-  ],
+  record: {
+    area: 'Psicología',
+    therapistName: 'Ana Suárez',
+    periods: 'desde el 04/02/2026',
+  },
   personal: [['Teléfono', '11 5555-1234']],
   forms: [],
   entries,
@@ -41,7 +38,6 @@ const patient = (entries: PatientDossier['entries']): PatientDossier => ({
 const evolution = (text: string): PatientDossier['entries'][number] => ({
   type: 'evolution',
   day: '2026-11-28',
-  area: 'Psicología',
   therapistName: 'Lic. Ana Suárez',
   modality: 'IN_PERSON',
   sections: [{ title: 'Evolución', text }],

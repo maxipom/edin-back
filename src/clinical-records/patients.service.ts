@@ -24,11 +24,7 @@ import {
 import { ageOn, centerDay, isoDay, latenessOf } from './clinical-dates.js';
 import { shownName } from './clinical-names.js';
 import { patientFormIds } from './patient-forms.js';
-import {
-  issuesCopies,
-  type PendingCopy,
-  pendingCopyOf,
-} from '../copies/copy-request.js';
+import { dueAt, issuesCopies } from '../copies/copy-request.js';
 import { grantedRecords, notEnded } from './record-readers.js';
 
 /** A card of "Mis pacientes" (HU-20, criteria 5 to 9). */
@@ -67,6 +63,8 @@ export interface RecordCard {
   overdue: boolean;
   /** Only the treating therapist learns there is a draft (criterion 4). */
   hasDraft: boolean;
+  /** When the copy someone asked for is due; only told to who issues it. */
+  copyDueAt: string | null;
   /** The one in force; null: "a definir". */
   diagnosis: { status: DiagnosisStatus; text: string } | null;
 }
@@ -123,10 +121,6 @@ export interface PatientPage {
   canViewActivity: boolean;
   /** "Ver ficha" (HU-16): there is one, and they may see it. */
   hasForm: boolean;
-  /** "Exportar historia clínica" (HU-29): only Dirección. */
-  canIssueCopy: boolean;
-  /** Someone asked for a copy; only told to who can issue it. */
-  copyRequest: PendingCopy | null;
   /** "+ Abrir historia clínica" (HU-57): only Dirección. */
   canOpenRecord: boolean;
   clinicalRecords: RecordCard[];
@@ -311,6 +305,10 @@ export class PatientsService {
               evolutions: lastSignedEvolution,
               _count: draftCount,
               closures: lastClosure,
+              copyRequests: {
+                where: { status: 'PENDING' },
+                select: { createdAt: true },
+              },
               diagnoses: {
                 orderBy: { recordedAt: 'desc' },
                 take: 1,
@@ -344,15 +342,13 @@ export class PatientsService {
     const viewerTreats = patient.clinicalRecords.some(
       (r) => r.therapistId === user.id,
     );
-    const canIssueCopy = issuesCopies(user);
-    const [documents, forms, previousRecords, copyRequest] = await Promise.all([
+    const [documents, forms, previousRecords] = await Promise.all([
       this.visibleDocuments(
         patient.id,
         scope === 'all' ? 'all' : patient.clinicalRecords.map((r) => r.areaId),
       ),
       patientFormIds(this.prisma, user, patient.id),
       scope === 'all' ? [] : this.previousRecords(patient.id, user),
-      canIssueCopy ? pendingCopyOf(this.prisma, patient.id) : null,
     ]);
     const today = centerDay(now);
     const clinicalRecords = patient.clinicalRecords
@@ -389,6 +385,10 @@ export class PatientsService {
             r.closedAt === null &&
             r.therapistId === user.id &&
             r._count.evolutions > 0,
+          copyDueAt:
+            issuesCopies(user) && r.copyRequests[0]
+              ? dueAt(r.copyRequests[0].createdAt).toISOString()
+              : null,
           diagnosis: r.diagnoses[0] ?? null,
         };
       });
@@ -419,8 +419,6 @@ export class PatientsService {
       viewerTreats,
       canViewActivity: viewsActivity(user),
       hasForm: forms.length > 0,
-      canIssueCopy,
-      copyRequest,
       canOpenRecord: manages(user),
       clinicalRecords,
       previousRecords,

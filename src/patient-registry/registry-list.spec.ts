@@ -33,6 +33,7 @@ const person = (
   nationalId: null,
   modality: null,
   copyDueAt: null,
+  pendingCopies: 0,
   records: [record()],
   ...p,
 });

@@ -6,7 +6,7 @@ export interface CopyRequestEmailData {
   to: string;
   firstName: string;
   dueAt: Date;
-  /** The patient's page: it asks them to sign in. */
+  /** The clinical record: it asks them to sign in. */
   link: string;
   logoUrl: string;
 }
@@ -38,7 +38,7 @@ export function copyRequestEmail(data: CopyRequestEmailData): MailMessage {
   const greeting = `Hola, ${data.firstName}:`;
   const intro =
     'Un terapeuta del equipo solicitó la copia de una historia clínica.';
-  const due = `Hay que entregarla antes del ${dayAndTime(data.dueAt)}.`;
+  const due = `Hay que prepararla antes del ${dayAndTime(data.dueAt)}.`;
   const button = 'Ver solicitud';
   const footer =
     'Por privacidad, este correo no dice de quién es la historia clínica.';

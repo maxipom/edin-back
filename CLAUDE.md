@@ -63,7 +63,8 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 
 ## Copias (`src/copies/`)
 
-- Pedido (HU-28, `copy-requests.service.ts`): uno pendiente por paciente (índice parcial). Quien trata recibe siempre el mismo 409 `COPY_PENDING`, sin decir de quién es el otro. Estados: `PENDING`, `ISSUED`, `CANCELLED`, `DISCARDED`; uno respondido no cambia más (trigger).
+- Una copia es de una sola historia clínica (decidido por Maxi el 28/12): pedido, PDF y rutas van por historia. Nada en ella puede decir que el paciente tiene otras. Las emitidas antes tienen `clinical_record_id` vacío.
+- Pedido (HU-28, `copy-requests.service.ts`): uno pendiente por historia (índice parcial). Las 48 horas corren desde `created_at`: nadie escribe la fecha. Quien trata recibe siempre el mismo 409 `COPY_PENDING`, sin decir de quién es el otro. Estados: `PENDING`, `ISSUED`, `CANCELLED`, `DISCARDED`; uno respondido no cambia más (trigger).
 - Generar (HU-29, `copies.service.ts`): el PDF se arma antes de la transacción; firma, copia, pedido y registro se guardan juntos. El archivo no se guarda: queda su SHA-256, que es lo que se firma.
 - `copy-document.service.ts` junta los datos; `copy-pdf.ts` decide qué va en cada página; `pdf-writer.ts` escribe sobre pdfkit y corta los renglones (mezcla fuentes, emoji incluidos). `markdown.ts` lee lo mismo que `src/lib/markdown.ts` del front: si allá se suma un formato, acá también.
 - Las fuentes y el logo están en `src/copies/assets/` y `nest-cli.json` los copia a `dist`.

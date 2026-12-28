@@ -38,7 +38,7 @@ export class CopiesController {
   ) {}
 
   /**
-   * POST /clinical-records/:id/copy-requests { requester, askedAt, reason }
+   * POST /clinical-records/:id/copy-requests { requester, reason }
    * → 204. 403 RECORD_FORBIDDEN · 409 COPY_PENDING, whoever sent it.
    */
   @Post('clinical-records/:id/copy-requests')
@@ -75,8 +75,8 @@ export class CopiesController {
     return this.requests.discard(id, session.user, originOf(req));
   }
 
-  /** GET /patients/:id/copies/signer → what "Confirmá tu firma" shows. */
-  @Get('patients/:id/copies/signer')
+  /** GET /clinical-records/:id/copies/signer → what "Confirmá tu firma" shows. */
+  @Get('clinical-records/:id/copies/signer')
   signer(
     @Param('id', new ParseUUIDPipe()) id: string,
     @CurrentSession() session: ValidSession,
@@ -86,11 +86,11 @@ export class CopiesController {
   }
 
   /**
-   * POST /patients/:id/copies { copyRequestId, requester, askedAt, reason,
-   * authorizationSeen?, password? } → the PDF. 400 VALIDATION { fields } ·
-   * 423 SIGNING_PAUSED · 409 COPY_REQUEST_CHANGED.
+   * POST /clinical-records/:id/copies { copyRequestId, requester, reason,
+   * authorizationSeen?, password? } → the PDF of that record. 400 VALIDATION
+   * { fields } · 423 SIGNING_PAUSED · 409 COPY_REQUEST_CHANGED.
    */
-  @Post('patients/:id/copies')
+  @Post('clinical-records/:id/copies')
   @HttpCode(200)
   @SignRateLimit()
   @Header('Content-Type', 'application/pdf')

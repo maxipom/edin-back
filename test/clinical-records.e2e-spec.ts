@@ -392,6 +392,7 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
           therapistName: 'Ana Gómez',
           closedAt: null,
           closingReason: null,
+          copyDueAt: null,
           lastEvolutionDate: daysAgo(23),
           daysSinceLastEvolution: 23,
           overdue: true,

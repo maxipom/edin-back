@@ -1,7 +1,11 @@
 import { createHash, randomInt } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import type { App } from 'supertest/types.js';
-import { createEvolution, type Signer } from '../prisma/clinical-fixtures.js';
+import {
+  createEvolution,
+  createRecord,
+  type Signer,
+} from '../prisma/clinical-fixtures.js';
 import { ActivityLogService } from '../src/activity-log/activity-log.service.js';
 import type { ClinicalRecordPage } from '../src/clinical-records/clinical-records.service.js';
 import type { PatientPage } from '../src/clinical-records/patients.service.js';
@@ -26,7 +30,6 @@ type Client = ReturnType<typeof as>;
 const REASON = 'La pide la obra social';
 const request = (fields: object = {}) => ({
   requester: 'PATIENT',
-  askedAt: new Date(Date.now() - 60 * 60_000).toISOString(),
   reason: REASON,
   ...fields,
 });
@@ -36,6 +39,7 @@ describe('Copias de la historia clínica (e2e)', () => {
   let prisma: PrismaService;
   let mail: MemoryMailSender;
   let ana: Signer;
+  let bruno: Signer;
   let therapist: Client;
   let other: Client;
   let director: Client;
@@ -44,7 +48,7 @@ describe('Copias de la historia clínica (e2e)', () => {
   beforeAll(async () => {
     ({ app, prisma, mail } = await startApp());
     ana = await prepareTherapist(prisma, ANA, 'Ana', '11.111');
-    await prepareTherapist(prisma, BRUNO, 'Bruno', '22.222');
+    bruno = await prepareTherapist(prisma, BRUNO, 'Bruno', '22.222');
     await prepareMember(prisma, DIRECTOR, ['Dirección'], {
       firstName: 'Marta',
       lastName: 'Ruiz',
@@ -57,8 +61,8 @@ describe('Copias de la historia clínica (e2e)', () => {
   });
   afterAll(() => app.close());
 
-  const recordPage = async (id: string) =>
-    (await therapist.get(`/clinical-records/${id}`).expect(200))
+  const recordPage = async (id: string, who = therapist) =>
+    (await who.get(`/clinical-records/${id}`).expect(200))
       .body as ClinicalRecordPage;
   const patientPage = async (id: string, who = director) =>
     (await who.get(`/patients/${id}`).expect(200)).body as PatientPage;
@@ -70,9 +74,9 @@ describe('Copias de la historia clínica (e2e)', () => {
     const { copyRequest } = await recordPage(r.id);
     return { ...r, requestId: copyRequest!.id };
   };
-  const issue = (patientId: string, body: object, who = director) =>
+  const issue = (recordId: string, body: object, who = director) =>
     who
-      .post(`/patients/${patientId}/copies`, {
+      .post(`/clinical-records/${recordId}/copies`, {
         ...request(),
         copyRequestId: null,
         ...body,
@@ -94,15 +98,27 @@ describe('Copias de la historia clínica (e2e)', () => {
         canRequestCopy: true,
         copyRequest: { id: r.requestId },
       });
-      const page = await patientPage(r.patientId);
+      const page = await recordPage(r.id, director);
       expect(page.canIssueCopy).toBe(true);
-      expect(page.copyRequest).toMatchObject({
+      expect(page.pendingCopy).toMatchObject({
         therapistName: 'Ana Prueba',
         requester: 'PATIENT',
         reason: REASON,
       });
-      const { askedAt, dueAt } = page.copyRequest!;
-      expect(Date.parse(dueAt) - Date.parse(askedAt)).toBe(48 * 60 * 60_000);
+      const { dueAt } = page.pendingCopy!;
+      const hours = (Date.parse(dueAt) - Date.now()) / 3_600_000;
+      expect(hours).toBeGreaterThan(47.9);
+      expect(hours).toBeLessThanOrEqual(48);
+      const card = (await patientPage(r.patientId)).clinicalRecords[0]!;
+      expect(card.copyDueAt).toBe(dueAt);
+      // The therapist is told only about the request they sent.
+      expect(await recordPage(r.id)).toMatchObject({
+        canIssueCopy: false,
+        pendingCopy: null,
+      });
+      expect(
+        (await patientPage(r.patientId, therapist)).clinicalRecords[0],
+      ).toMatchObject({ copyDueAt: null });
 
       const email = await vi.waitFor(() => {
         const found = mail.sent.find((m) => m.to === DIRECTOR);
@@ -111,6 +127,7 @@ describe('Copias de la historia clínica (e2e)', () => {
       });
       // Emails leave EDIN: no patient, no reason.
       expect(JSON.stringify(email)).not.toMatch(/Paredes|obra social/);
+      expect(email.text).toContain(`/clinical-records/${r.id}`);
       const log = await prisma.activityLog.findFirstOrThrow({
         where: { action: 'copy_requested', patientId: r.patientId },
       });
@@ -130,17 +147,7 @@ describe('Copias de la historia clínica (e2e)', () => {
       const empty = await therapist.post(url, { reason: '  ' }).expect(400);
       expect((empty.body as { fields: object }).fields).toMatchObject({
         requester: 'REQUIRED',
-        askedAt: 'REQUIRED',
         reason: 'REQUIRED',
-      });
-      const future = await therapist
-        .post(
-          url,
-          request({ askedAt: new Date(Date.now() + 3_600_000).toISOString() }),
-        )
-        .expect(400);
-      expect((future.body as { fields: object }).fields).toEqual({
-        askedAt: 'FUTURE',
       });
       await therapist
         .post(url, request({ reason: 'a'.repeat(301) }))
@@ -172,7 +179,7 @@ describe('Copias de la historia clínica (e2e)', () => {
       await therapist.post(`/copy-requests/${r.requestId}/cancel`).expect(204);
       await therapist.post(`/copy-requests/${r.requestId}/cancel`).expect(409);
       expect((await recordPage(r.id)).copyRequest).toBeNull();
-      expect((await patientPage(r.patientId)).copyRequest).toBeNull();
+      expect((await recordPage(r.id, director)).pendingCopy).toBeNull();
       await therapist
         .post(`/clinical-records/${r.id}/copy-requests`, request())
         .expect(204);
@@ -193,14 +200,12 @@ describe('Copias de la historia clínica (e2e)', () => {
       const r = await requested();
       for (const who of [therapist, coordinator]) {
         await who.post(`/copy-requests/${r.requestId}/discard`).expect(403);
-        await who.get(`/patients/${r.patientId}/copies/signer`).expect(403);
-        await issue(r.patientId, { copyRequestId: r.requestId }, who).expect(
-          403,
-        );
+        await who.get(`/clinical-records/${r.id}/copies/signer`).expect(403);
+        await issue(r.id, { copyRequestId: r.requestId }, who).expect(403);
       }
-      expect(await patientPage(r.patientId, coordinator)).toMatchObject({
+      expect(await recordPage(r.id, coordinator)).toMatchObject({
         canIssueCopy: false,
-        copyRequest: null,
+        pendingCopy: null,
       });
       await director.post(`/copy-requests/${r.requestId}/discard`).expect(204);
       await director.post(`/copy-requests/${r.requestId}/discard`).expect(409);
@@ -216,7 +221,7 @@ describe('Copias de la historia clínica (e2e)', () => {
         sections: [['Objetivos', 'Hablamos de **todo** 🙂']],
         notes: ['Una aclaración'],
       });
-      const res = await issue(r.patientId, {
+      const res = await issue(r.id, {
         copyRequestId: r.requestId,
       }).expect(200);
       const file = res.body as Buffer;
@@ -227,7 +232,9 @@ describe('Copias de la historia clínica (e2e)', () => {
           res.headers['content-disposition']!,
         )![1]!,
       );
-      expect(name).toBe(`Historia clínica - Paredes Lucía - ${daysAgo(0)}.pdf`);
+      expect(name).toBe(
+        `Historia clínica - Paredes Lucía - Psicología - ${daysAgo(0)}.pdf`,
+      );
       expect(file.subarray(0, 5).toString()).toBe('%PDF-');
 
       const copy = await prisma.issuedCopy.findFirstOrThrow({
@@ -236,13 +243,14 @@ describe('Copias de la historia clínica (e2e)', () => {
       });
       const sha256 = createHash('sha256').update(file).digest('hex');
       expect(copy).toMatchObject({
+        clinicalRecordId: r.id,
         copyRequestId: r.requestId,
         requester: 'PATIENT',
         reason: REASON,
         sha256,
         signature: { signerName: 'Marta Ruiz', contentHash: sha256 },
       });
-      expect((await patientPage(r.patientId)).copyRequest).toBeNull();
+      expect((await recordPage(r.id, director)).pendingCopy).toBeNull();
       const row = await prisma.copyRequest.findUniqueOrThrow({
         where: { id: r.requestId },
       });
@@ -261,11 +269,11 @@ describe('Copias de la historia clínica (e2e)', () => {
 
     it('stops if the request is not the one on screen', async () => {
       const r = await requested();
-      const res = await issue(r.patientId, { copyRequestId: null }).expect(409);
+      const res = await issue(r.id, { copyRequestId: null }).expect(409);
       expect(code(res)).toBe('COPY_REQUEST_CHANGED');
       const none = await newRecord(prisma, ana.userId);
-      await issue(none.patientId, { copyRequestId: r.requestId }).expect(409);
-      await issue(none.patientId, {}).expect(200);
+      await issue(none.id, { copyRequestId: r.requestId }).expect(409);
+      await issue(none.id, {}).expect(200);
     });
 
     it('a request sent while a copy is signed waits for it', async () => {
@@ -288,7 +296,7 @@ describe('Copias de la historia clínica (e2e)', () => {
           await log.record(event, db);
         });
       try {
-        await issue(r.patientId, {}).expect(200);
+        await issue(r.id, {}).expect(200);
         await sent;
       } finally {
         record.mockRestore();
@@ -298,11 +306,11 @@ describe('Copias de la historia clínica (e2e)', () => {
 
     it('takes having seen the authorization for someone else', async () => {
       const r = await newRecord(prisma, ana.userId);
-      const res = await issue(r.patientId, { requester: 'OTHER' }).expect(400);
+      const res = await issue(r.id, { requester: 'OTHER' }).expect(400);
       expect(JSON.parse((res.body as Buffer).toString())).toMatchObject({
         fields: { authorizationSeen: 'REQUIRED' },
       });
-      await issue(r.patientId, {
+      await issue(r.id, {
         requester: 'OTHER',
         authorizationSeen: true,
       }).expect(200);
@@ -317,13 +325,53 @@ describe('Copias de la historia clínica (e2e)', () => {
         where: { userId: user.id },
         data: { passwordVerifiedAt: null },
       });
-      const missing = await issue(r.patientId, {});
+      const missing = await issue(r.id, {});
       expect(missing.status).toBe(400);
       expect(
         await prisma.issuedCopy.count({ where: { patientId: r.patientId } }),
       ).toBe(0);
-      await issue(r.patientId, { password: PASSWORD }).expect(200);
+      await issue(r.id, { password: PASSWORD }).expect(200);
     });
+  });
+
+  it('each record has its own request and its own copy', async () => {
+    const r = await requested();
+    const area = await prisma.area.findUniqueOrThrow({
+      where: { name: 'Psicopedagogía' },
+    });
+    const second = await createRecord(prisma, {
+      patientId: r.patientId,
+      therapistId: bruno.userId,
+      areaId: area.id,
+      openedAt: daysAgo(20),
+    });
+    const secret = `otra${randomInt(1e9)}`;
+    await createEvolution(prisma, {
+      clinicalRecordId: second.id,
+      signer: bruno,
+      sessionDate: daysAgo(2),
+      modality: 'IN_PERSON',
+      sections: [['Objetivos', secret]],
+    });
+    // One pending in another area doesn't get in the way.
+    await other
+      .post(`/clinical-records/${second.id}/copy-requests`, request())
+      .expect(204);
+    await issue(r.id, { copyRequestId: r.requestId }).expect(200);
+    expect((await recordPage(r.id, director)).pendingCopy).toBeNull();
+    expect((await recordPage(second.id, director)).pendingCopy).not.toBeNull();
+
+    // Nothing in the copy tells that they are treated in another area.
+    const { CopyDocumentService } =
+      await import('../src/copies/copy-document.service.js');
+    const documents = app.get(CopyDocumentService);
+    const own = JSON.stringify(await documents.dossier(r.id));
+    expect(own).not.toContain(secret);
+    expect(own).not.toContain('Psicopedagogía');
+    expect(own).not.toContain('Bruno');
+    expect(JSON.stringify(await documents.dossier(second.id))).toContain(
+      secret,
+    );
   });
 
   it('leaves out drafts', async () => {
@@ -339,7 +387,7 @@ describe('Copias de la historia clínica (e2e)', () => {
     });
     const { CopyDocumentService } =
       await import('../src/copies/copy-document.service.js');
-    const dossier = await app.get(CopyDocumentService).dossier(r.patientId);
+    const dossier = await app.get(CopyDocumentService).dossier(r.id);
     expect(JSON.stringify(dossier)).not.toContain(secret);
     expect(dossier.legalName).toBe('Lucía Paredes');
   });

@@ -30,7 +30,13 @@ import { shownName } from './clinical-names.js';
 import { DraftsService } from './drafts.service.js';
 import { type EvolutionPeriod, periodRange } from './evolution-period.js';
 import { ReadAccessService, type ReaderItem } from './read-access.service.js';
-import { type OwnCopyRequest, ownCopyRequest } from '../copies/copy-request.js';
+import {
+  issuesCopies,
+  type OwnCopyRequest,
+  ownCopyRequest,
+  type PendingCopy,
+  pendingCopyOf,
+} from '../copies/copy-request.js';
 import { notEnded, openableRecords } from './record-readers.js';
 
 /** Evolutions of a page (HU-24, criterion 7). */
@@ -147,6 +153,10 @@ export interface ClinicalRecordPage extends EvolutionsPage {
   canRequestCopy: boolean;
   /** "Copia solicitada el [fecha]": the one the viewer sent from here. */
   copyRequest: OwnCopyRequest | null;
+  /** "Exportar historia clínica" (HU-29): only Dirección. */
+  canIssueCopy: boolean;
+  /** Someone asked for a copy; only told to who can issue it. */
+  pendingCopy: PendingCopy | null;
   /** "Ver cambios" (HU-32). */
   canViewActivity: boolean;
 }
@@ -283,6 +293,7 @@ export class ClinicalRecordsService {
     const treating = treats(user, r);
     const writes = treating && r.closedAt === null;
     const onlyReads = !canRead(user, r);
+    const canIssueCopy = issuesCopies(user) && !onlyReads;
     const [
       evolutions,
       evolutionYears,
@@ -290,6 +301,7 @@ export class ClinicalRecordsService {
       suggestedFormat,
       readers,
       copyRequest,
+      pendingCopy,
     ] = await Promise.all([
       this.evolutionsPage(r.id, {}),
       this.evolutionYears(r.id),
@@ -297,6 +309,7 @@ export class ClinicalRecordsService {
       writes ? this.drafts.suggestedFormat(r.id, user.id) : null,
       manages(user) ? this.readAccess.readers(r) : [],
       treating ? ownCopyRequest(this.prisma, r.id, user.id) : null,
+      canIssueCopy ? pendingCopyOf(this.prisma, r.id) : null,
     ]);
     const [lastClosure] = r.closures;
     const pastClosures = r.closures.flatMap((c): PastClosureView[] =>
@@ -346,6 +359,8 @@ export class ClinicalRecordsService {
       readers,
       canRequestCopy: treating && can(PERMISSIONS.RECORDS_COPY_REQUEST),
       copyRequest,
+      canIssueCopy,
+      pendingCopy,
       canViewActivity: viewsActivity(user),
       ...evolutions,
     };

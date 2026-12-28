@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { SessionModality } from '../generated/prisma/enums.js';
 
 export { fieldValidationPipe } from '../common/field-validation.pipe.js';
 
@@ -19,7 +18,6 @@ export const registrySearchSchema = z.object({
   q: z.string('INVALID').trim().max(100, 'TOO_LONG').default(''),
   therapistId: z.uuid('INVALID').optional(),
   areaId: z.uuid('INVALID').optional(),
-  modality: z.enum(SessionModality, 'INVALID').optional(),
   sort: z.enum(REGISTRY_SORTS, 'INVALID').default('PRIORITY'),
   page: z.int('INVALID').min(1, 'INVALID').max(10_000, 'INVALID').default(1),
 });
