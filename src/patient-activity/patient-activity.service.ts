@@ -55,7 +55,7 @@ export const PAGE_SIZE = 50;
 
 const VIEWS = [...ACTIVITY_KINDS.ACCESS, KEEPS_READING];
 
-/** "Actividad" of a patient (HU-32): it only reads. */
+/** "Actividad" of a patient (HU-32): it only reads, and logs who did. */
 @Injectable()
 export class PatientActivityService {
   constructor(
@@ -82,28 +82,33 @@ export class PatientActivityService {
         },
       },
     });
-    if (!viewsActivity(user)) {
-      await this.activityLog.recordBestEffort({
+    const log = (outcome: 'success' | 'denied') =>
+      this.activityLog.recordBestEffort({
         ...actorOf(user, origin),
         action: 'patient_activity_viewed',
         entity: 'patient',
         entityId: patient ? patientId : undefined,
         patientId: patient ? patientId : undefined,
-        outcome: 'denied',
+        outcome,
       });
+    if (!viewsActivity(user)) {
+      await log('denied');
       throw patientForbidden();
     }
     if (!patient) throw notFound();
 
     const until = query.until ?? new Date();
     const visits = await this.visits(patientId, query, until);
+    const events = await this.eventsOf(visits.rows);
+    // Kept, but not listed: criterion 5 says which accesses show.
+    await log('success');
     return {
       records: patient.clinicalRecords.map((r) => ({
         id: r.id,
         area: r.area.name,
         therapistName: shownName(r.therapist.person),
       })),
-      events: await this.eventsOf(visits.rows),
+      events,
       total: visits.total,
       page: query.page,
       pageSize: PAGE_SIZE,

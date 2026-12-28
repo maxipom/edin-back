@@ -215,6 +215,25 @@ describe('Registro general de pacientes (e2e)', () => {
     expect(seen.totals.pendingCopies).toBe(0);
   });
 
+  it('logs who looked, never what they searched for', async () => {
+    const actor = await prisma.user.findUniqueOrThrow({
+      where: { email: 'e2e-reg-director@edin.test' },
+    });
+    const where = {
+      actorId: actor.personId,
+      action: 'patient_registry_viewed',
+      outcome: 'success',
+    };
+    const before = await prisma.activityLog.count({ where });
+    await search({ q: LAST });
+    expect(await prisma.activityLog.count({ where })).toBe(before + 1);
+    expect(
+      await prisma.activityLog.count({
+        where: { ...where, NOT: { details: null } },
+      }),
+    ).toBe(0);
+  });
+
   it('is only for who sees every record', async () => {
     for (const email of ['e2e-reg-ana@edin.test', 'e2e-reg-adm@edin.test']) {
       const who = as(app, await login(app, email));

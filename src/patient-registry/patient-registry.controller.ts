@@ -32,8 +32,9 @@ export class PatientRegistryController {
     @CurrentSession() { user }: ValidSession,
     @Req() req: Request,
   ): Promise<RegistryPage> {
-    await this.registry.authorize(user, originOf(req));
-    return this.registry.search(body, user);
+    const origin = originOf(req);
+    await this.registry.authorize(user, origin);
+    return this.registry.search(body, user, origin);
   }
 
   /** GET /patient-registry/options → therapists and areas of the filters. */

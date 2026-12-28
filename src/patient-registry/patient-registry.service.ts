@@ -174,9 +174,11 @@ export class PatientRegistryService {
     throw new ForbiddenException({ statusCode: 403, code: 'FORBIDDEN' });
   }
 
+  /** Logged without what they searched for: it's a name or a DNI. */
   async search(
     search: RegistrySearch,
     user: SessionUser,
+    origin: RequestOrigin,
     now = new Date(),
   ): Promise<RegistryPage> {
     const [patients, active, inProgress] = await Promise.all([
@@ -255,6 +257,21 @@ export class PatientRegistryService {
       };
     };
 
+    const admission = await this.admissionRows(
+      cut('ADMISSION', () => {
+        const all = found.ADMISSION;
+        if (search.sort === 'NAME') return all.sort(byName);
+        return search.sort === 'OLDEST'
+          ? all.sort((a, b) => +a.admittedOn - +b.admittedOn)
+          : all;
+      }),
+    );
+    await this.activityLog.recordBestEffort({
+      ...actorOf(user, origin),
+      action: 'patient_registry_viewed',
+      entity: 'patient',
+      outcome: 'success',
+    });
     return {
       counts: {
         TREATMENT: found.TREATMENT.length,
@@ -285,15 +302,7 @@ export class PatientRegistryService {
           overdue: r.overdue,
         })),
       })),
-      admission: await this.admissionRows(
-        cut('ADMISSION', () => {
-          const all = found.ADMISSION;
-          if (search.sort === 'NAME') return all.sort(byName);
-          return search.sort === 'OLDEST'
-            ? all.sort((a, b) => +a.admittedOn - +b.admittedOn)
-            : all;
-        }),
-      ),
+      admission,
       closed: cut('CLOSED', () => sortClosed(found.CLOSED, search)).map((p) => {
         const last = lastClosed(p, search)!;
         return {

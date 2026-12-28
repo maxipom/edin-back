@@ -203,6 +203,18 @@ describe('Registro de actividad del paciente (e2e)', () => {
     expect(events).toMatchObject([
       { action: 'patient_activity_viewed', denied: true },
     ]);
+    // Dirección's own reading is kept, though the list leaves it out.
+    await activity(r.patientId);
+    expect(
+      await prisma.activityLog.count({
+        where: {
+          patientId: r.patientId,
+          action: 'patient_activity_viewed',
+          outcome: 'success',
+        },
+      }),
+    ).toBe(2);
+    expect((await activity(r.patientId)).total).toBe(1);
     const where = { id: events[0]!.id };
     await expect(prisma.activityLog.delete({ where })).rejects.toThrow();
     await expect(
