@@ -7,6 +7,7 @@ import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import {
   ActivityLogService,
+  type DataChange,
   type RequestOrigin,
 } from '../activity-log/activity-log.service.js';
 import { PermissionGuard } from '../auth/permissions.js';
@@ -154,6 +155,7 @@ export class AdmissionAccessService {
     origin: RequestOrigin,
     action: string,
     details?: string,
+    changes?: DataChange[],
   ): Promise<void> {
     await this.activityLog.recordBestEffort({
       ...actorOf(user, origin),
@@ -163,6 +165,7 @@ export class AdmissionAccessService {
       patientId: admission.patientId ?? undefined,
       clinicalRecordId: admission.clinicalRecordId ?? undefined,
       details,
+      changes,
       outcome: 'success',
     });
   }
