@@ -42,7 +42,11 @@ export type NameCheckInput = z.infer<typeof nameCheckSchema>;
 export const ADMISSION_TABS = ['IN_PROGRESS', 'STARTED', 'CLOSED'] as const;
 export type AdmissionTab = (typeof ADMISSION_TABS)[number];
 
-/** Rows of "Ver más" (HU-15). */
+/** PRIORITY: the ready ones first, or the newest of the other two tabs. */
+export const ADMISSION_SORTS = ['PRIORITY', 'NAME', 'OLDEST'] as const;
+export type AdmissionSort = (typeof ADMISSION_SORTS)[number];
+
+/** Rows of a page (HU-15). */
 export const PAGE_SIZE = 20;
 
 /** Body of POST /admissions/search (HU-15, criterion 4). */
@@ -51,7 +55,8 @@ export const searchSchema = z.object({
   q: cleanLine.pipe(z.string().max(100, 'TOO_LONG')).default(''),
   form: z.enum(['ADULT', 'CHILD', 'JUDICIAL'], 'INVALID').optional(),
   inChargeId: z.uuid('INVALID').optional(),
-  limit: z.int('INVALID').min(1, 'INVALID').max(2000, 'INVALID').default(20),
+  sort: z.enum(ADMISSION_SORTS, 'INVALID').default('PRIORITY'),
+  page: z.int('INVALID').min(1, 'INVALID').max(10_000, 'INVALID').default(1),
 });
 export type SearchInput = z.infer<typeof searchSchema>;
 

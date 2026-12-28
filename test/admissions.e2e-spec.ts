@@ -465,9 +465,20 @@ describe('Admisiones (e2e)', () => {
         older.id,
       ]);
 
-      const short = await search({ tab: 'IN_PROGRESS', q: last, limit: 2 });
-      expect(short).toMatchObject({ hasMore: true });
-      expect(short.rows).toHaveLength(2);
+      // "Ordenar por".
+      expect(await found({ q: last, sort: 'OLDEST' })).toEqual(
+        all.rows
+          .toSorted((a, b) => a.admittedOn.localeCompare(b.admittedOn))
+          .map((r) => r.id),
+      );
+      const names = (
+        await search({ tab: 'IN_PROGRESS', q: last, sort: 'NAME' })
+      ).rows.map((r) => r.name);
+      expect(names).toEqual(names.toSorted((a, b) => a.localeCompare(b, 'es')));
+      // One page is enough for the three.
+      const beyond = await search({ tab: 'IN_PROGRESS', q: last, page: 9 });
+      expect(beyond).toMatchObject({ page: 1, pageSize: 20 });
+      expect(beyond.rows).toHaveLength(3);
     });
 
     it('offers who can be in charge', async () => {
