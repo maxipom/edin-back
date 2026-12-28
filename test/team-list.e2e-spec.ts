@@ -230,7 +230,7 @@ describe('Team · list members (e2e)', () => {
       registeredFirstName: 'María Inés',
       status: 'ACTIVE',
       roles: ['Terapeuta'],
-      patientCount: null,
+      patientCount: 0,
       // Documents can't be loaded yet: all 5 of Terapeuta are missing.
       pending: [{ kind: 'FILE_MISSING', count: 5 }],
     });

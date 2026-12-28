@@ -8,7 +8,7 @@ export interface AreaTherapists {
     id: string;
     firstName: string;
     lastName: string;
-    /** Open clinical records, in any area: "[N] pacientes". */
+    /** In treatment with them, in any area: "[N] pacientes". */
     patients: number;
   }[];
 }
@@ -40,8 +40,11 @@ export async function areasWithTherapists(db: Db): Promise<AreaTherapists[]> {
             select: {
               id: true,
               person: true,
-              _count: {
-                select: { clinicalRecords: { where: { closedAt: null } } },
+              clinicalRecords: {
+                where: { closedAt: null },
+                // Someone treated in two areas is one patient.
+                distinct: ['patientId'],
+                select: { patientId: true },
               },
             },
           },
@@ -59,7 +62,7 @@ export async function areasWithTherapists(db: Db): Promise<AreaTherapists[]> {
           id: user.id,
           firstName: user.person.preferredName ?? user.person.firstName,
           lastName: user.person.lastName,
-          patients: user._count.clinicalRecords,
+          patients: user.clinicalRecords.length,
         }))
         .sort(
           (a, b) =>

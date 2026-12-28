@@ -7,6 +7,7 @@ import type {
   PatientPage,
 } from '../src/clinical-records/patients.service.js';
 import type { PrismaService } from '../src/prisma/prisma.service.js';
+import type { MemberDetail } from '../src/team/member.js';
 import {
   as,
   daysAgo,
@@ -135,6 +136,17 @@ describe('Abrir historia clínica en otra área (e2e)', () => {
     const page = (await therapist.get(`/patients/${patientId}`))
       .body as PatientPage;
     expect(page.clinicalRecords).toHaveLength(2);
+    // For the Equipo screen it's one patient, not two.
+    const patients = async () =>
+      (
+        (await director.get(`/team/members/${ana.userId}`).expect(200))
+          .body as MemberDetail
+      ).patients.inTreatment;
+    const before = await patients();
+    const another = await newRecord(prisma, ana.userId);
+    expect(await patients()).toBe(before + 1);
+    await open(another.patientId, education, ana.userId).expect(201);
+    expect(await patients()).toBe(before + 1);
   });
 
   it('not over one that is open in the area; yes once it was closed', async () => {
@@ -150,6 +162,20 @@ describe('Abrir historia clínica en otra área (e2e)', () => {
     await director
       .post(`/clinical-records/${record.id}/close`, { reason: 'Cambio' })
       .expect(204);
+    // Before opening another one, the screen offers to reopen the closed one.
+    const options = (
+      await director.get(`/patients/${record.patientId}/record-options`)
+    ).body as RecordOption[];
+    const psy = options.find((o) => o.id === psychology)!;
+    expect(psy).toMatchObject({
+      openRecord: null,
+      closedRecord: {
+        id: record.id,
+        therapistName: 'Ana Prueba',
+        closedOn: daysAgo(0),
+      },
+    });
+    expect(options.find((o) => o.id === education)!.closedRecord).toBeNull();
     await open(record.patientId, psychology, ana.userId).expect(201);
   });
 
