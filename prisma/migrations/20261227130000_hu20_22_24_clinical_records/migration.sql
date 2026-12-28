@@ -406,11 +406,3 @@ INSERT INTO "role_permission" ("role_id", "permission")
 SELECT "role_id", 'documents.institutional_view' FROM "role_permission"
 WHERE "permission" = 'documents.institutional'
 ON CONFLICT DO NOTHING;
-
--- Only Dirección has the general registry, and only Dirección and the
--- treating therapist read clinical records.
-DELETE FROM "role_permission" rp
-USING "role" r
-WHERE r."id" = rp."role_id" AND r."key" IS NULL
-  AND ((r."name" IN ('Coordinación', 'Admisión', 'Secretaría') AND rp."permission" = 'patients.registry')
-    OR (r."name" = 'Coordinación' AND rp."permission" = 'records.view_all'));

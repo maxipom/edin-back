@@ -493,7 +493,7 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
         '/patients/00000000-0000-4000-8000-000000000000',
         director,
       ).expect(404);
-      for (const cookie of [secretary, coordinator, admissions]) {
+      for (const cookie of [secretary, admissions]) {
         await get(`/patients/${lucia}`, cookie).expect(403);
       }
       const denied = await prisma.activityLog.findFirst({
@@ -512,7 +512,9 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
             outcome: 'denied',
           },
         }),
-      ).toBe(3);
+      ).toBe(2);
+      // Coordinación keeps records.view_all until the center decides.
+      await get(`/patients/${lucia}`, coordinator).expect(200);
     });
   });
 
@@ -626,7 +628,13 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
         other,
       ).expect(403);
       await get(`/clinical-records/${luciaRecord}`, secretary).expect(403);
-      await get(`/clinical-records/${luciaRecord}`, coordinator).expect(403);
+      // Coordinación keeps records.view_all until the center decides: it
+      // reads, but changes nothing.
+      const read = await get(
+        `/clinical-records/${luciaRecord}`,
+        coordinator,
+      ).expect(200);
+      expect(read.body).toMatchObject({ canClose: false, canReopen: false });
       await get(`/clinical-records/${luciaRecord}`, admissions).expect(403);
 
       const logs = await prisma.activityLog.findMany({
@@ -644,7 +652,7 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
         logs.map((l) => [l.actor?.user?.email, l.action, l.outcome]),
       ).toEqual([
         [ADMISSIONS, 'clinical_record_viewed', 'denied'],
-        [COORDINATOR, 'clinical_record_viewed', 'denied'],
+        [COORDINATOR, 'clinical_record_viewed', 'success'],
         [SECRETARY, 'clinical_record_viewed', 'denied'],
         [OTHER_THERAPIST, 'clinical_record_evolutions_viewed', 'denied'],
         [OTHER_THERAPIST, 'clinical_record_viewed', 'denied'],
