@@ -11,7 +11,6 @@ import {
   type AnswerValue,
   Answers,
   MAX_ENTRIES,
-  type Question,
   readValue,
   type Section,
   type SectionStatus,
@@ -35,8 +34,6 @@ export interface QuestionItem {
   required: boolean;
   field: QuestionField | null;
   group: QuestionGroup | null;
-  /** "Solo Dirección puede cambiar este dato." (HU-16, criterion 7). */
-  locked: boolean;
 }
 
 export interface SectionItem {
@@ -79,7 +76,7 @@ export const isBlank = (section: Section, answers: Answers) =>
 export function sectionItem(
   section: Section,
   answers: Answers,
-  can: { edit: boolean; locked?: (question: Question) => boolean },
+  can: { edit: boolean },
 ): SectionItem {
   return {
     id: section.id,
@@ -97,7 +94,6 @@ export function sectionItem(
       required: q.required,
       field: q.field,
       group: q.group,
-      locked: can.locked?.(q) ?? false,
     })),
     answers: section.questions.flatMap((q) =>
       Array.from(
@@ -146,8 +142,8 @@ export function readSection(
 
 /**
  * "+ Agregar sección" (HU-16, criteria 4 to 6): last, optional, and only in
- * this person's form. `shown` are the sections they see: a name that's only
- * taken by one they can't see isn't refused, because the error would tell.
+ * this person's form. `shown` are the sections they see: in Admisión, not
+ * the ones added after assigning.
  */
 export async function addSection(
   tx: Tx,

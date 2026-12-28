@@ -233,39 +233,11 @@ describe('Ficha del paciente (e2e)', () => {
   });
 
   describe('DNI y fecha de nacimiento', () => {
-    it('only Dirección changes them after assigning', async () => {
+    it('the treating therapist changes them too', async () => {
       const p = await patientOf();
-      const form = await formOf(p.patientId);
-      const locked = form.sections
-        .flatMap((s) => s.questions)
-        .filter((q) => q.locked)
-        .map((q) => q.field);
-      expect(
-        locked.toSorted((a, b) => String(a).localeCompare(String(b))),
-      ).toEqual(['BIRTH_DATE', 'NATIONAL_ID']);
-      for (const values of [
-        { NATIONAL_ID: uniqueDni() },
-        { BIRTH_DATE: '1990-01-01' },
-      ]) {
-        const res = await save(p, values);
-        expect(res.status).toBe(400);
-        expect(Object.values((res.body as { fields: object }).fields)).toEqual([
-          'LOCKED',
-        ]);
-      }
-
       const dni = uniqueDni();
-      const res = await save(
-        p,
-        { NATIONAL_ID: dni, BIRTH_DATE: '1990-01-01' },
-        director,
-      );
+      const res = await save(p, { NATIONAL_ID: dni, BIRTH_DATE: '1990-01-01' });
       expect(res.status).toBe(200);
-      expect(
-        (res.body as PatientFormPage).sections
-          .flatMap((s) => s.questions)
-          .some((q) => q.locked),
-      ).toBe(false);
       const { person } = await prisma.patient.findUniqueOrThrow({
         where: { id: p.patientId },
         include: { person: true },
@@ -276,7 +248,7 @@ describe('Ficha del paciente (e2e)', () => {
 
     it('are corrected, never emptied', async () => {
       const p = await patientOf();
-      const res = await save(p, { NATIONAL_ID: null }, director);
+      const res = await save(p, { NATIONAL_ID: null });
       expect(res.status).toBe(400);
       expect(Object.values((res.body as { fields: object }).fields)).toEqual([
         'REQUIRED',
@@ -293,7 +265,7 @@ describe('Ficha del paciente (e2e)', () => {
         (await formOf(a.patientId)).sections,
         'NATIONAL_ID',
       );
-      const res = await save(a, { NATIONAL_ID: person.nationalId }, director);
+      const res = await save(a, { NATIONAL_ID: person.nationalId });
       expect(res.status).toBe(409);
       expect(res.body).toMatchObject({ code: 'DNI_TAKEN' });
       const after = valueIn(
@@ -401,11 +373,12 @@ describe('Ficha del paciente (e2e)', () => {
       }
     });
 
-    it('added after assigning: only for who did it and Dirección', async () => {
+    it('added after assigning: everyone who treats them sees it', async () => {
       const p = await patientOf();
       const page = (await add(p).expect(201)).body as PatientFormPage;
       expect(lastOf(page)).toMatchObject({ title: 'Escuela', added: true });
       expect(lastOf(await formOf(p.patientId, director)).title).toBe('Escuela');
+      // Admisión keeps the photo of when it was assigned.
       const photo = (await admissions.get(`/admissions/${p.admissionId}`))
         .body as AdmissionPage;
       expect(photo.sections.some((s) => s.added)).toBe(false);
@@ -421,17 +394,10 @@ describe('Ficha del paciente (e2e)', () => {
       });
       const his = await formOf(p.patientId, other);
       expect(his.canEdit).toBe(true);
-      expect(his.sections.some((s) => s.added)).toBe(false);
-      // Nor does the error of a repeated name tell there is one.
-      await add(p, other).expect(201);
-      const hers = lastOf(page);
-      const res = await other.delete(
-        `/patients/${p.patientId}/form/${p.admissionId}/sections/${hers.id}`,
-      );
-      expect(res.status).toBe(404);
-      expect(
-        (await formOf(p.patientId, director)).sections.filter((s) => s.added),
-      ).toHaveLength(2);
+      expect(lastOf(his)).toMatchObject({ title: 'Escuela', added: true });
+      const repeated = await add(p, other);
+      expect(repeated.status).toBe(409);
+      expect(repeated.body).toMatchObject({ code: 'SECTION_NAME_TAKEN' });
     });
 
     it('is removed only while blank, and never one of the model', async () => {
