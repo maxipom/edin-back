@@ -26,7 +26,7 @@ import {
   Prisma,
   type QuestionField,
 } from '../generated/prisma/client.js';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { LONG_TRANSACTION, PrismaService } from '../prisma/prisma.service.js';
 import {
   AdmissionAccessService,
   type FullAdmission,
@@ -264,7 +264,8 @@ export class PatientFormService {
         const view = await this.view(tx, patientId, admissionId, user);
         if (!view?.canEdit) throw patientForbidden();
         return run(tx, view);
-      });
+        // It also writes in their other forms.
+      }, LONG_TRANSACTION);
     } catch (err) {
       // Someone else loaded the same DNI at that very moment.
       if (

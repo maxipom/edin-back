@@ -354,6 +354,22 @@ describe('Admisiones (e2e)', () => {
       });
     });
 
+    it('a form asks about the contact in the section of the guardian', async () => {
+      // What is missing is counted section by section (requiredSlots()).
+      const apart = await prisma.formSection.count({
+        where: {
+          questions: { some: { group: 'EMERGENCY_CONTACT', required: true } },
+          NOT: { questions: { some: { field: 'GUARDIAN_IS_CONTACT' } } },
+          template: {
+            sections: {
+              some: { questions: { some: { field: 'GUARDIAN_IS_CONTACT' } } },
+            },
+          },
+        },
+      });
+      expect(apart).toBe(0);
+    });
+
     it('lists take only their options, one row per ticked box', async () => {
       const { id } = await blank({ form: 'CHILD' });
       const page = await pageOf(id);
@@ -642,6 +658,20 @@ describe('Admisiones (e2e)', () => {
         new Set([204, 409]),
       );
     });
+
+    it('a slow database does not cancel it at 5 s', async () => {
+      const { id } = await prepare();
+      // The time waiting for the row counts too.
+      const slow = prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM admission WHERE id = ${id}::uuid FOR UPDATE`;
+          await tx.$executeRaw`SELECT pg_sleep(5.5)`;
+        },
+        { timeout: 10_000 },
+      );
+      await assignTo(id).expect(204);
+      await slow;
+    }, 20_000);
 
     it('needs the required sections and a therapist of the area', async () => {
       const incomplete = await blank();

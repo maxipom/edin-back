@@ -5,11 +5,12 @@ import { PrismaClient } from '../generated/prisma/client.js';
 import type { Env } from '../config/env.js';
 
 /**
- * By default Prisma cancels a transaction that takes more than 5 s. With the
- * database far from the server each query takes more than 100 ms, and the
- * longest transaction (assigning a therapist) runs some 40.
+ * For the few transactions with dozens of queries, like assigning a
+ * therapist. By default Prisma cancels one that takes more than 5 s and, with
+ * the database far from the server, each query takes more than 100 ms. Not
+ * for every transaction: they hold a row that others are waiting for.
  */
-const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 20_000 };
+export const LONG_TRANSACTION = { maxWait: 10_000, timeout: 20_000 };
 
 /**
  * The app's only Prisma client. Each PrismaClient has its own connection
@@ -25,7 +26,6 @@ export class PrismaService
       adapter: new PrismaPg({
         connectionString: config.get('DATABASE_URL', { infer: true }),
       }),
-      transactionOptions: TRANSACTION_OPTIONS,
     });
   }
 

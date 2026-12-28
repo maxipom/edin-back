@@ -21,7 +21,10 @@ import {
 } from '../clinical-records/clinical-access.js';
 import { shownName } from '../clinical-records/clinical-names.js';
 import { Prisma } from '../generated/prisma/client.js';
-import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  type LONG_TRANSACTION,
+  PrismaService,
+} from '../prisma/prisma.service.js';
 import { type AnswerValue, Answers, FORM_SECTIONS } from './admission-form.js';
 
 export type Tx = Prisma.TransactionClient;
@@ -134,12 +137,13 @@ export class AdmissionAccessService {
   async change<T>(
     id: string,
     run: (tx: Tx, admission: FullAdmission) => Promise<T>,
+    options?: typeof LONG_TRANSACTION,
   ): Promise<T> {
     const attempt = () =>
       this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM admission WHERE id = ${id}::uuid FOR UPDATE`;
         return run(tx, await this.find(id, tx));
-      });
+      }, options);
     try {
       return await attempt();
     } catch (err) {

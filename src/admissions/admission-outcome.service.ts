@@ -10,7 +10,7 @@ import {
 import { conflict } from '../clinical-records/clinical-access.js';
 import { centerDay } from '../clinical-records/clinical-dates.js';
 import { shownName } from '../clinical-records/clinical-names.js';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { LONG_TRANSACTION, PrismaService } from '../prisma/prisma.service.js';
 import {
   AdmissionAccessService,
   requireInProgress,
@@ -119,6 +119,7 @@ export class AdmissionOutcomeService {
         });
         return { area, therapist };
       },
+      LONG_TRANSACTION,
     );
     await this.access.log(
       await this.access.find(id),
