@@ -85,6 +85,9 @@ export class CopiesService {
     const sha256 = createHash('sha256').update(file).digest('hex');
 
     await this.prisma.$transaction(async (tx) => {
+      // A new request points to the patient, so it waits for this copy: none
+      // can come in between the check and the commit.
+      await tx.$queryRaw`SELECT id FROM patient WHERE id = ${patientId}::uuid FOR UPDATE`;
       await this.requireSameRequest(tx, patientId, input.copyRequestId);
       const signature = await this.signing.sign(
         tx,

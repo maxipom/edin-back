@@ -2,6 +2,7 @@ import { createHash, randomInt } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import type { App } from 'supertest/types.js';
 import { createEvolution, type Signer } from '../prisma/clinical-fixtures.js';
+import { ActivityLogService } from '../src/activity-log/activity-log.service.js';
 import type { ClinicalRecordPage } from '../src/clinical-records/clinical-records.service.js';
 import type { PatientPage } from '../src/clinical-records/patients.service.js';
 import type { MemoryMailSender } from '../src/mail/memory-mail-sender.js';
@@ -265,6 +266,34 @@ describe('Copias de la historia clínica (e2e)', () => {
       const none = await newRecord(prisma, ana.userId);
       await issue(none.patientId, { copyRequestId: r.requestId }).expect(409);
       await issue(none.patientId, {}).expect(200);
+    });
+
+    it('a request sent while a copy is signed waits for it', async () => {
+      const r = await newRecord(prisma, ana.userId);
+      let sent: Promise<unknown> | undefined;
+      let answered = false;
+      let answeredBeforeCommit: boolean | undefined;
+      const log = app.get(ActivityLogService);
+      const record = vi
+        .spyOn(log, 'record')
+        .mockImplementationOnce(async (event, db) => {
+          // Everything is checked and signed, but not saved yet.
+          sent = therapist
+            .post(`/clinical-records/${r.id}/copy-requests`, request())
+            .expect(204)
+            .then(() => (answered = true));
+          await new Promise((done) => setTimeout(done, 300));
+          answeredBeforeCommit = answered;
+          record.mockRestore();
+          await log.record(event, db);
+        });
+      try {
+        await issue(r.patientId, {}).expect(200);
+        await sent;
+      } finally {
+        record.mockRestore();
+      }
+      expect(answeredBeforeCommit).toBe(false);
     });
 
     it('takes having seen the authorization for someone else', async () => {

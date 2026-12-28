@@ -85,7 +85,11 @@ export class CopyRequestsService {
     await this.notify(request);
   }
 
-  /** "Cancelar solicitud": who sent it, while it's pending (criterion 10). */
+  /**
+   * "Cancelar solicitud": who sent it, while it's pending (criterion 10).
+   * Also if they no longer treat the patient or lost the permission: it's
+   * theirs, and it changes nothing in the record, so it doesn't lock it.
+   */
   async cancel(
     id: string,
     user: SessionUser,
