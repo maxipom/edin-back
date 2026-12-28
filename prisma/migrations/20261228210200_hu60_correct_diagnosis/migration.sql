@@ -9,5 +9,5 @@ ALTER TABLE "diagnosis" ADD COLUMN     "corrects_id" UUID;
 CREATE UNIQUE INDEX "diagnosis_corrects_id_key" ON "diagnosis"("corrects_id");
 
 -- AddForeignKey
-ALTER TABLE "diagnosis" ADD CONSTRAINT "diagnosis_corrects_id_fkey" FOREIGN KEY ("corrects_id") REFERENCES "diagnosis"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE "diagnosis" ADD CONSTRAINT "diagnosis_corrects_id_fkey" FOREIGN KEY ("corrects_id") REFERENCES "diagnosis"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 

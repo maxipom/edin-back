@@ -543,7 +543,7 @@ model Diagnosis {
 
   clinicalRecord ClinicalRecord @relation(fields: [clinicalRecordId], references: [id])
   recordedBy     User           @relation(fields: [recordedById], references: [id])
-  corrects       Diagnosis?     @relation("Correction", fields: [correctsId], references: [id])
+  corrects       Diagnosis?     @relation("Correction", fields: [correctsId], references: [id], onDelete: Restrict)
   correctedBy    Diagnosis?     @relation("Correction")
 
   @@index([clinicalRecordId, recordedAt])
