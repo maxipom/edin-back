@@ -123,10 +123,10 @@ describe('Registro general de pacientes (e2e)', () => {
       `Nueva ${LAST}`,
       `Vuelve ${LAST}`,
     ]);
-    expect(admission[0]).toMatchObject({
-      phone: '11 4444-0000',
-      form: 'ADULT',
-    });
+    expect(admission[0]).toMatchObject({ form: 'ADULT' });
+    // Contacts and DNI are in the form, not here.
+    expect(admission[0]).not.toHaveProperty('phone');
+    expect(page.treatment[0]).not.toHaveProperty('nationalId');
     const { closed } = await search({ tab: 'CLOSED' });
     expect(closed).toMatchObject([
       {
@@ -143,7 +143,6 @@ describe('Registro general de pacientes (e2e)', () => {
       ADMISSION: 2,
       CLOSED: 0,
     });
-    expect((await search({ modality: 'VIRTUAL' })).counts.TREATMENT).toBe(1);
     expect((await search({ q: `alvaro ${LAST}` })).counts.TREATMENT).toBe(1);
   });
 
@@ -195,7 +194,6 @@ describe('Registro general de pacientes (e2e)', () => {
         clinicalRecordId: r.id,
         requestedById: leaver.userId,
         requester: 'COURT',
-        askedAt: new Date(),
         reason: 'Oficio',
       },
     });

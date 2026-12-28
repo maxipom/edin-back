@@ -311,7 +311,7 @@ export async function seedCopyRequest(prisma: PrismaClient) {
       clinicalRecordId: record.id,
       requestedById: record.therapistId,
       requester: 'PATIENT',
-      askedAt: new Date(Date.now() - 5 * 60 * 60_000),
+      createdAt: new Date(Date.now() - 5 * 60 * 60_000),
       reason: 'La necesita para presentar en la obra social.',
     },
   });

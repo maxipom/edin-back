@@ -26,14 +26,19 @@ export async function patientFormIds(
     where: { patientId, therapistId: user.id },
     select: { id: true, createdAt: true },
   });
-  const ids = new Set(
-    own.map(
-      (r) =>
-        (
-          admissions.find((a) => a.clinicalRecordId === r.id) ??
-          admissions.find((a) => a.assignedAt! <= r.createdAt)
-        )?.id,
-    ),
-  );
+  const ids = new Set(own.map((r) => formOfRecord(admissions, r)?.id));
   return admissions.filter((a) => ids.has(a.id)).map((a) => a.id);
 }
+
+/**
+ * The admission of a record or, if it was opened without one (HU-57), the
+ * latest there was. `admissions`: the assigned ones, newest first.
+ */
+export const formOfRecord = <
+  A extends { assignedAt: Date | null; clinicalRecordId: string | null },
+>(
+  admissions: readonly A[],
+  record: { id: string; createdAt: Date },
+): A | undefined =>
+  admissions.find((a) => a.clinicalRecordId === record.id) ??
+  admissions.find((a) => a.assignedAt! <= record.createdAt);

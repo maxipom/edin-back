@@ -17,7 +17,6 @@ export interface CopyDetails {
   code: string;
   requester: CopyRequester;
   reason: string;
-  askedAt: Date;
   /** Who authenticates it, as in their signature, and when. */
   signature: PrintedSignature;
 }
@@ -45,11 +44,10 @@ export async function copyPdf(
   if (patient.preferredName) pdf.field('Nombre elegido', patient.preferredName);
   if (patient.nationalId) pdf.field('DNI', patient.nationalId);
   if (patient.birthDate) pdf.field('Fecha de nacimiento', patient.birthDate);
-  for (const r of patient.records) {
-    pdf.field(r.area, `${r.therapistName} · ${r.periods}`);
-  }
+  const { record } = patient;
+  pdf.field('Área', record.area);
+  pdf.field('Terapeuta', `${record.therapistName} · ${record.periods}`);
   pdf.field('La pide', REQUESTER[copy.requester]);
-  pdf.field('Fecha del pedido', dayAndTime(copy.askedAt));
   pdf.field('Motivo', copy.reason);
   pdf.field('Fecha de emisión', slashDate(centerDay(signedAt)));
 
@@ -73,7 +71,7 @@ export async function copyPdf(
   title(pdf, 'Constancia de autenticación');
   const total = pdf.pages;
   pdf.text(
-    `Esta copia de la historia clínica de ${patient.legalName}${patient.nationalId ? `, DNI ${patient.nationalId}` : ''}, tiene ${total} folios numerados, con este incluido. Reúne la ficha, los diagnósticos, las evoluciones firmadas y las notas aclaratorias de todas las áreas, tal como están registrados en EDIN al momento de emitirla.`,
+    `Esta copia de la historia clínica de ${record.area} de ${patient.legalName}${patient.nationalId ? `, DNI ${patient.nationalId}` : ''}, tiene ${total} folios numerados, con este incluido. Reúne la ficha, los diagnósticos, las evoluciones firmadas y las notas aclaratorias de esa historia clínica, tal como están registrados en EDIN al momento de emitirla.`,
     { after: 16 },
   );
   pdf.field('Autenticada por', copy.signature.signerName);
@@ -116,7 +114,7 @@ function printForm(pdf: PdfWriter, form: FormBlock): void {
 
 function printEntry(pdf: PdfWriter, entry: Entry): void {
   pdf.keep(90);
-  const heading = `${slashDate(entry.day)} · ${entry.area}`;
+  const heading = slashDate(entry.day);
   if (entry.type === 'diagnosis') {
     pdf.text(heading, { size: 13, bold: true, after: 2 });
     const kind = entry.status === 'DEFINITIVE' ? 'definitivo' : 'presuntivo';

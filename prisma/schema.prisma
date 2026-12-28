@@ -447,6 +447,7 @@ model ClinicalRecord {
   activities   ActivityLog[]
   accesses     RecordAccess[]
   copyRequests CopyRequest[]
+  issuedCopies IssuedCopy[]
   /// The admission that opened it; null if it was opened without one (HU-57).
   admission    Admission?
 
@@ -1055,14 +1056,13 @@ enum CopyRequestStatus {
 model CopyRequest {
   id               String            @id @default(uuid()) @db.Uuid
   patientId        String            @map("patient_id") @db.Uuid
-  /// Where it was asked from; the copy always has every record.
+  /// The record they want a copy of.
   clinicalRecordId String            @map("clinical_record_id") @db.Uuid
   requestedById    String            @map("requested_by_id") @db.Uuid
   requester        CopyRequester
-  /// When they asked the center: the 48 hours of the law count from here.
-  askedAt          DateTime          @map("asked_at")
   reason           String
   status           CopyRequestStatus @default(PENDING)
+  /// The 48 hours to prepare it count from here.
   createdAt        DateTime          @default(now()) @map("created_at")
   resolvedAt       DateTime?         @map("resolved_at")
   resolvedById     String?           @map("resolved_by_id") @db.Uuid
@@ -1086,10 +1086,11 @@ model IssuedCopy {
   /// "HC-2026-0014", printed on every page.
   number            Int           @unique @default(autoincrement())
   patientId         String        @map("patient_id") @db.Uuid
+  /// Null only in the first ones, which had every record of the patient.
+  clinicalRecordId  String?       @map("clinical_record_id") @db.Uuid
   /// Null when nobody had sent a request through EDIN.
   copyRequestId     String?       @unique @map("copy_request_id") @db.Uuid
   requester         CopyRequester
-  askedAt           DateTime      @map("asked_at")
   reason            String
   /// "Vi la autorización escrita del paciente": always true for OTHER.
   authorizationSeen Boolean       @default(false) @map("authorization_seen")
@@ -1098,10 +1099,12 @@ model IssuedCopy {
   signatureId       String        @unique @map("signature_id") @db.Uuid
   issuedAt          DateTime      @map("issued_at")
 
-  patient     Patient      @relation(fields: [patientId], references: [id])
-  copyRequest CopyRequest? @relation(fields: [copyRequestId], references: [id])
+  patient        Patient         @relation(fields: [patientId], references: [id])
+  clinicalRecord ClinicalRecord? @relation(fields: [clinicalRecordId], references: [id], onDelete: Restrict)
+  copyRequest    CopyRequest?    @relation(fields: [copyRequestId], references: [id])
   signature   Signature    @relation(fields: [signatureId], references: [id])
 
   @@index([patientId])
+  @@index([clinicalRecordId])
   @@map("issued_copy")
 }
