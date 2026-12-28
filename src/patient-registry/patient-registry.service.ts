@@ -22,6 +22,7 @@ import {
   reopenedDay,
 } from '../clinical-records/patients.service.js';
 import { nameKey } from '../common/name-key.js';
+import { shownPage } from '../common/pages.js';
 import { dueAt, issuesCopies } from '../copies/copy-request.js';
 import type {
   AdmissionForm,
@@ -232,10 +233,7 @@ export class PatientRegistryService {
       CLOSED: closed.filter((p) => matches(p, search)),
     };
     const total = found[search.tab].length;
-    const page = Math.min(
-      search.page,
-      Math.max(1, Math.ceil(total / PAGE_SIZE)),
-    );
+    const page = shownPage(search.page, PAGE_SIZE, total);
     const cut = <T>(tab: RegistryTab, all: () => T[]): T[] =>
       search.tab === tab
         ? all().slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)

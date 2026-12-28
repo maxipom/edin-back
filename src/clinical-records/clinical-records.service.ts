@@ -4,6 +4,7 @@ import {
   type RequestOrigin,
 } from '../activity-log/activity-log.service.js';
 import type { SessionUser } from '../auth/session-user.js';
+import { shownPage } from '../common/pages.js';
 import { shownFirstName } from '../common/person-name.js';
 import { PERMISSIONS } from '../auth/permissions.js';
 import type {
@@ -32,7 +33,7 @@ import { ReadAccessService, type ReaderItem } from './read-access.service.js';
 import { type OwnCopyRequest, ownCopyRequest } from '../copies/copy-request.js';
 import { notEnded, openableRecords } from './record-readers.js';
 
-/** Evolutions per load (HU-24, criterion 7). */
+/** Evolutions of a page (HU-24, criterion 7). */
 export const EVOLUTIONS_PAGE_SIZE = 10;
 
 /** Who signed and when: "Firmada por [signerName] · MN [licenseNumber] · [signedAt]". */
@@ -65,8 +66,11 @@ export interface EvolutionView extends SignatureView {
 
 export interface EvolutionsPage {
   evolutions: EvolutionView[];
-  /** Show "Ver más evoluciones" (criterion 7). */
-  hasMore: boolean;
+  /** The one shown: the last one if they asked for a later one. */
+  page: number;
+  pageSize: number;
+  /** Signed evolutions in the period, for the pagination (criterion 7). */
+  total: number;
 }
 
 /** Why, who and when it was closed (HU-23, criterion 7). */
@@ -279,15 +283,21 @@ export class ClinicalRecordsService {
     const treating = treats(user, r);
     const writes = treating && r.closedAt === null;
     const onlyReads = !canRead(user, r);
-    const [page, evolutionYears, draft, suggestedFormat, readers, copyRequest] =
-      await Promise.all([
-        this.evolutionsPage(r.id, {}),
-        this.evolutionYears(r.id),
-        writes ? this.drafts.current(r.id, user.id) : null,
-        writes ? this.drafts.suggestedFormat(r.id, user.id) : null,
-        manages(user) ? this.readAccess.readers(r) : [],
-        treating ? ownCopyRequest(this.prisma, r.id, user.id) : null,
-      ]);
+    const [
+      evolutions,
+      evolutionYears,
+      draft,
+      suggestedFormat,
+      readers,
+      copyRequest,
+    ] = await Promise.all([
+      this.evolutionsPage(r.id, {}),
+      this.evolutionYears(r.id),
+      writes ? this.drafts.current(r.id, user.id) : null,
+      writes ? this.drafts.suggestedFormat(r.id, user.id) : null,
+      manages(user) ? this.readAccess.readers(r) : [],
+      treating ? ownCopyRequest(this.prisma, r.id, user.id) : null,
+    ]);
     const [lastClosure] = r.closures;
     const pastClosures = r.closures.flatMap((c): PastClosureView[] =>
       c.reopenedAt && c.reopenedBy
@@ -337,19 +347,19 @@ export class ClinicalRecordsService {
       canRequestCopy: treating && can(PERMISSIONS.RECORDS_COPY_REQUEST),
       copyRequest,
       canViewActivity: viewsActivity(user),
-      ...page,
+      ...evolutions,
     };
   }
 
   /**
-   * Evolutions of a record already open: "Ver más evoluciones" (HU-24,
+   * Evolutions of a record already open: its other pages (HU-24,
    * criterion 7) and the "Período" filter (criterion 4). It has clinical
    * texts and can be called without open(), so it's logged too, with an
    * action of its own to tell it from an opening.
    */
   async evolutions(
     id: string,
-    query: { after?: string | undefined; period?: EvolutionPeriod | undefined },
+    query: { page?: number; period?: EvolutionPeriod | undefined },
     user: SessionUser,
     origin: RequestOrigin,
     now = new Date(),
@@ -375,17 +385,6 @@ export class ClinicalRecordsService {
       user,
       origin,
     );
-    if (query.after) {
-      const cursor = await this.prisma.evolution.findFirst({
-        where: {
-          id: query.after,
-          clinicalRecordId: id,
-          signatureId: { not: null },
-        },
-        select: { id: true },
-      });
-      if (!cursor) throw notFound();
-    }
     return this.evolutionsPage(id, query, now);
   }
 
@@ -446,39 +445,43 @@ export class ClinicalRecordsService {
     return rows.map((r) => r.year);
   }
 
-  /** Signed evolutions, newest first, after the `after` evolution if given. */
+  /** A page of the signed evolutions, newest first. */
   private async evolutionsPage(
     clinicalRecordId: string,
-    query: { after?: string | undefined; period?: EvolutionPeriod | undefined },
+    query: { page?: number; period?: EvolutionPeriod | undefined },
     now = new Date(),
   ): Promise<EvolutionsPage> {
     const range =
       query.period === undefined
         ? null
         : periodRange(query.period, centerDay(now));
+    const where = {
+      clinicalRecordId,
+      signatureId: { not: null },
+      ...(range
+        ? {
+            sessionDate: {
+              gte: new Date(range.from),
+              ...(range.to ? { lte: new Date(range.to) } : {}),
+            },
+          }
+        : {}),
+    } satisfies Prisma.EvolutionWhereInput;
+    const total = await this.prisma.evolution.count({ where });
+    const page = shownPage(query.page, EVOLUTIONS_PAGE_SIZE, total);
     const rows = await this.prisma.evolution.findMany({
-      where: {
-        clinicalRecordId,
-        signatureId: { not: null },
-        ...(range
-          ? {
-              sessionDate: {
-                gte: new Date(range.from),
-                ...(range.to ? { lte: new Date(range.to) } : {}),
-              },
-            }
-          : {}),
-      },
-      // id breaks ties so the cursor is stable (two sessions the same day).
+      where,
+      // id breaks ties: always the same order between two sessions of a day.
       orderBy: [{ sessionDate: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
-      ...(query.after ? { cursor: { id: query.after }, skip: 1 } : {}),
-      // One more than shown tells whether there are more.
-      take: EVOLUTIONS_PAGE_SIZE + 1,
+      skip: (page - 1) * EVOLUTIONS_PAGE_SIZE,
+      take: EVOLUTIONS_PAGE_SIZE,
       include: evolutionInclude,
     });
     return {
-      evolutions: rows.slice(0, EVOLUTIONS_PAGE_SIZE).map(toEvolutionView),
-      hasMore: rows.length > EVOLUTIONS_PAGE_SIZE,
+      evolutions: rows.map(toEvolutionView),
+      page,
+      pageSize: EVOLUTIONS_PAGE_SIZE,
+      total,
     };
   }
 }
