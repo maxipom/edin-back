@@ -27,6 +27,7 @@ const base = {
     email: null,
     address: null,
     city: null,
+    province: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   },

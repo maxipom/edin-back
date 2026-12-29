@@ -4,6 +4,7 @@ import {
   type RequestOrigin,
 } from '../activity-log/activity-log.service.js';
 import type { SessionUser } from '../auth/session-user.js';
+import { addressLine } from '../common/address-line.js';
 import { shownFirstName } from '../common/person-name.js';
 import type {
   DiagnosisStatus,
@@ -51,6 +52,8 @@ export interface MyPatients {
 /** A clinical record card on the patient page (HU-22, criterion 4). */
 export interface RecordCard {
   id: string;
+  /** The viewer treats them in this one: highlighted. */
+  isOwn: boolean;
   area: string;
   therapistName: string;
   closedAt: string | null;
@@ -67,7 +70,7 @@ export interface RecordCard {
   diagnosis: { status: DiagnosisStatus; text: string } | null;
 }
 
-/** A card of "Historias clínicas anteriores" (HU-30, criterion 5). */
+/** A card of "Historias clínicas compartidas con vos" (HU-30, criterion 5). */
 export interface PreviousRecordCard {
   id: string;
   area: string;
@@ -352,8 +355,11 @@ export class PatientsService {
     const clinicalRecords = patient.clinicalRecords
       .sort(
         (a, b) =>
-          // Closed ones go last (criterion 4), then by area (criterion 5).
+          // Closed ones go last (criterion 4); the viewer's own ones first,
+          // then by area (criterion 5).
           Number(a.closedAt !== null) - Number(b.closedAt !== null) ||
+          Number(b.therapistId === user.id) -
+            Number(a.therapistId === user.id) ||
           a.area.name.localeCompare(b.area.name, 'es'),
       )
       .map((r): RecordCard => {
@@ -368,6 +374,7 @@ export class PatientsService {
         );
         return {
           id: r.id,
+          isOwn: r.therapistId === user.id,
           area: r.area.name,
           therapistName: shownName(r.therapist.person),
           closedAt: r.closedAt ? centerDay(r.closedAt) : null,
@@ -401,7 +408,7 @@ export class PatientsService {
       healthInsurancePlan: patient.healthInsurancePlan,
       phone: person.phone,
       email: person.email,
-      address: [person.address, person.city].filter(Boolean).join(', ') || null,
+      address: addressLine(person),
       emergencyContact: contact
         ? {
             name: shownName(contact.person),

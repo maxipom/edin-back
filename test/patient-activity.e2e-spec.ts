@@ -136,6 +136,33 @@ describe('Registro de actividad del paciente (e2e)', () => {
     expect((await activity(r.patientId, '?page=9')).total).toBe(53);
   });
 
+  it('gathers the saves of a section, as autosave makes them', async () => {
+    const r = await newRecord(prisma, ana.userId);
+    const saved = (minutes: number, details: string) =>
+      prisma.activityLog.create({
+        data: {
+          actorId: ana.personId,
+          occurredAt: new Date(Date.now() - minutes * 60_000),
+          action: 'patient_form_section_saved',
+          entity: 'admission',
+          entityId: r.id,
+          patientId: r.patientId,
+          details,
+          outcome: 'success',
+        },
+      });
+    await saved(90, 'Salud');
+    await saved(12, 'Salud');
+    await saved(11, 'Salud');
+    await saved(10, 'Desarrollo');
+    const { events } = await activity(r.patientId);
+    expect(events.map((e) => [e.details, e.times])).toEqual([
+      ['Desarrollo', 1],
+      ['Salud', 1],
+      ['Salud', 1],
+    ]);
+  });
+
   it('tells the admission, and what changed in their data', async () => {
     const { id } = await createAdmission(prisma, {
       fullName: 'Lucía Actividad',

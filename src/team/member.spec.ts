@@ -38,6 +38,8 @@ function row(overrides: {
   roles?: RoleSpec[];
   areas?: string[];
   invitationExpiresAt?: Date;
+  /** Patient of each clinical record, and whether it's closed. */
+  records?: [patientId: string, closed: boolean][];
 }): MemberRow {
   const role = (r: RoleSpec) => ({
     userId: 'u1',
@@ -102,11 +104,16 @@ function row(overrides: {
       email: null,
       address: null,
       city: null,
+      province: null,
       createdAt: NOW,
       updatedAt: NOW,
     },
     roles: (overrides.roles ?? [{ name: 'Terapeuta', priority: 3 }]).map(role),
     areas: (overrides.areas ?? []).map(area),
+    clinicalRecords: (overrides.records ?? []).map(([patientId, closed]) => ({
+      patientId,
+      closedAt: closed ? NOW : null,
+    })),
     invitations: overrides.invitationExpiresAt
       ? [
           {
@@ -203,8 +210,28 @@ describe('toMember', () => {
     expect(member.areas).toEqual(['Orientación familiar', 'Psicopedagogía']);
   });
 
-  it('leaves the patient count unknown until patients are assigned', () => {
-    expect(toMember(row({}), NOW).patientCount).toBeNull();
+  it('counts the patients in treatment, each one once', () => {
+    const therapist: RoleSpec = {
+      name: 'Terapeuta',
+      priority: 3,
+      permissions: ['RECORDS_TREAT'],
+    };
+    expect(toMember(row({ roles: [therapist] }), NOW).patientCount).toBe(0);
+    const busy = row({
+      roles: [therapist],
+      records: [
+        ['lucia', false],
+        ['lucia', false], // in another area
+        ['marcos', false],
+        ['marcos', true], // reopened in another area: still in treatment
+        ['pedro', true],
+      ],
+    });
+    expect(toMember(busy, NOW).patientCount).toBe(2);
+    expect(toMemberDetail(busy, NOW, 'u2').patients).toEqual({
+      inTreatment: 2,
+      closed: 1,
+    });
     const secretary = row({ roles: [{ name: 'Secretaría', priority: 4 }] });
     expect(toMember(secretary, NOW).patientCount).toBeNull();
   });

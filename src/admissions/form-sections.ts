@@ -5,13 +5,13 @@ import type {
   QuestionField,
   QuestionGroup,
   QuestionType,
+  SectionGroup,
 } from '../generated/prisma/client.js';
 import type { FullAdmission, Tx } from './admission-access.service.js';
 import {
   type AnswerValue,
   Answers,
-  MAX_ENTRIES,
-  type Question,
+  entriesIn,
   readValue,
   type Section,
   type SectionStatus,
@@ -35,15 +35,19 @@ export interface QuestionItem {
   required: boolean;
   field: QuestionField | null;
   group: QuestionGroup | null;
-  /** "Solo Dirección puede cambiar este dato." (HU-16, criterion 7). */
-  locked: boolean;
+  /** The questions in a row with the same one go under it. */
+  heading: string | null;
+  /** Of CHOICE and CHOICES. */
+  options: string[];
 }
 
 export interface SectionItem {
   id: string;
   title: string;
   indexTitle: string;
+  /** Has data needed to assign a therapist: the first block of the guide. */
   required: boolean;
+  group: SectionGroup | null;
   /** "Agregada para esta persona" (HU-16, criterion 6). */
   added: boolean;
   /** "Quitar sección": added, and still blank. */
@@ -74,18 +78,19 @@ export const isAdded = (section: Section) => section.admissionId !== null;
 
 /** Nothing written in it: an added one can still be removed. */
 export const isBlank = (section: Section, answers: Answers) =>
-  statusOf(section, answers).state === 'EMPTY';
+  !statusOf(section, answers).started;
 
 export function sectionItem(
   section: Section,
   answers: Answers,
-  can: { edit: boolean; locked?: (question: Question) => boolean },
+  can: { edit: boolean },
 ): SectionItem {
   return {
     id: section.id,
     title: section.title,
     indexTitle: section.indexTitle ?? section.title,
     required: section.required,
+    group: section.group,
     added: isAdded(section),
     canRemove: can.edit && isAdded(section) && isBlank(section, answers),
     status: statusOf(section, answers),
@@ -97,17 +102,15 @@ export function sectionItem(
       required: q.required,
       field: q.field,
       group: q.group,
-      locked: can.locked?.(q) ?? false,
+      heading: q.heading,
+      options: q.options.map((o) => o.label),
     })),
     answers: section.questions.flatMap((q) =>
-      Array.from(
-        { length: q.group ? MAX_ENTRIES[q.group] : 1 },
-        (_, entry) => ({
-          questionId: q.id,
-          entry,
-          value: answers.get(q.id, entry),
-        }),
-      ).filter(
+      Array.from({ length: entriesIn(q) }, (_, entry) => ({
+        questionId: q.id,
+        entry,
+        value: answers.get(q.id, entry),
+      })).filter(
         (a): a is { questionId: string; entry: number; value: string } =>
           a.value !== null,
       ),
@@ -131,8 +134,7 @@ export function readSection(
   for (const { questionId, entry, value: raw } of input.answers) {
     const key = Answers.key(questionId, entry);
     const question = section.questions.find((q) => q.id === questionId);
-    const entries = question?.group ? MAX_ENTRIES[question.group] : 1;
-    if (!question || entry >= entries) {
+    if (!question || entry >= entriesIn(question)) {
       problems[key] = 'INVALID';
       continue;
     }
@@ -146,8 +148,8 @@ export function readSection(
 
 /**
  * "+ Agregar sección" (HU-16, criteria 4 to 6): last, optional, and only in
- * this person's form. `shown` are the sections they see: a name that's only
- * taken by one they can't see isn't refused, because the error would tell.
+ * this person's form. `shown` are the sections they see: from the patient's
+ * page, all of them; in Admisión, not the ones added after assigning.
  */
 export async function addSection(
   tx: Tx,

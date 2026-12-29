@@ -17,6 +17,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import {
   ACTIVITY_KINDS,
   KEEPS_READING,
+  SAVES,
   shownActions,
 } from './activity-kinds.js';
 import type { ActivityQuery } from './patient-activity.schemas.js';
@@ -119,7 +120,9 @@ export class PatientActivityService {
   /**
    * The events of the page. Openings of the same thing by the same person,
    * with less than half an hour between one and the next, come as one with
-   * how many they were; the table keeps each (criterion 7). An admission has
+   * how many they were; the table keeps each (criterion 7). The same with
+   * saving a section, except the saves that changed personal data: each one
+   * shows its before and after. An admission has
    * no patient until it's assigned, so its events are found by its id.
    */
   private async visits(
@@ -142,7 +145,10 @@ export class PatientActivityService {
     >`
       WITH shown AS (
         SELECT l.id, l.actor_id, l.occurred_at, l.action,
-          CASE WHEN l.outcome <> 'success' OR l.action NOT IN (${Prisma.join(VIEWS)})
+          CASE WHEN l.outcome = 'success' AND l.action IN (${Prisma.join(SAVES)})
+              AND NOT EXISTS (SELECT FROM activity_change c WHERE c.activity_id = l.id)
+              THEN concat_ws(':', l.action, l.entity_id, l.details)
+            WHEN l.outcome <> 'success' OR l.action NOT IN (${Prisma.join(VIEWS)})
               THEN l.id::text
             WHEN l.action = ${KEEPS_READING}
               THEN 'clinical_record_viewed:' || l.entity_id
@@ -166,7 +172,8 @@ export class PatientActivityService {
       ), visits AS (
         SELECT (array_agg(id ORDER BY occurred_at DESC, id))[1] AS id,
           max(occurred_at) AS at,
-          greatest(1, count(*) FILTER (WHERE action <> ${KEEPS_READING}))::int AS times
+          greatest(1, count(*) FILTER (
+            WHERE action NOT IN (${Prisma.join([KEEPS_READING, ...SAVES])})))::int AS times
         FROM numbered
         GROUP BY actor_id, opened, visit
       )

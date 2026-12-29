@@ -26,7 +26,7 @@ import {
   Prisma,
   type QuestionField,
 } from '../generated/prisma/client.js';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { LONG_TRANSACTION, PrismaService } from '../prisma/prisma.service.js';
 import {
   AdmissionAccessService,
   type FullAdmission,
@@ -34,10 +34,8 @@ import {
 } from './admission-access.service.js';
 import {
   Answers,
-  type Question,
   type Section,
   shownSections,
-  statusOf,
   valueOf,
 } from './admission-form.js';
 import type {
@@ -68,13 +66,11 @@ export interface PatientFormPage {
   forms: { admissionId: string; form: AdmissionForm; admittedOn: string }[];
   /** "Editar", "+ Agregar sección" and "Quitar sección". */
   canEdit: boolean;
-  completedSections: number;
-  totalSections: number;
   sections: SectionItem[];
 }
 
-/** Only Dirección changes them once they're a patient (criterion 7). */
-const LOCKED: readonly (QuestionField | null)[] = ['NATIONAL_ID', 'BIRTH_DATE'];
+/** They were needed to assign a therapist: corrected, never emptied. */
+const KEPT: readonly (QuestionField | null)[] = ['NATIONAL_ID', 'BIRTH_DATE'];
 
 interface Attempt {
   user: SessionUser;
@@ -86,6 +82,26 @@ interface Attempt {
 interface Saved {
   title: string;
   changes?: DataChange[];
+}
+
+function requireKept(
+  section: Section,
+  changes: { questionId: string; entry: number; value: string | null }[],
+): void {
+  const emptied = changes.filter(
+    (c) =>
+      c.value === null &&
+      KEPT.includes(
+        section.questions.find((q) => q.id === c.questionId)?.field ?? null,
+      ),
+  );
+  if (emptied.length > 0) {
+    throw invalid(
+      Object.fromEntries(
+        emptied.map((c) => [Answers.key(c.questionId, c.entry), 'REQUIRED']),
+      ),
+    );
+  }
 }
 
 /** What the viewer has in front, read again inside every change. */
@@ -126,7 +142,7 @@ export class PatientFormService {
     const attempt = { user, origin, action: 'patient_form_viewed' };
     const view = await this.authorize(patientId, admissionId, attempt);
     await this.log(patientId, view.admission, attempt, 'success');
-    return this.pageOf(view, user);
+    return this.pageOf(view);
   }
 
   /** Saves what changed in one section: the latest answers are the shown ones. */
@@ -148,7 +164,7 @@ export class PatientFormService {
         const changes = readSection(section, input).filter(
           (a) => answers.get(a.questionId, a.entry) !== a.value,
         );
-        this.refuseLocked(section, changes, user);
+        requireKept(section, changes);
         const { title } = section;
         if (changes.length === 0) return { title };
         const personal = personalChanges(section, answers, changes);
@@ -248,7 +264,8 @@ export class PatientFormService {
         const view = await this.view(tx, patientId, admissionId, user);
         if (!view?.canEdit) throw patientForbidden();
         return run(tx, view);
-      });
+        // It also writes in their other forms.
+      }, LONG_TRANSACTION);
     } catch (err) {
       // Someone else loaded the same DNI at that very moment.
       if (
@@ -262,7 +279,7 @@ export class PatientFormService {
     await this.log(patientId, before.admission, attempt, 'success', saved);
     const view = await this.view(this.prisma, patientId, admissionId, user);
     if (!view) throw patientForbidden();
-    return this.pageOf(view, user);
+    return this.pageOf(view);
   }
 
   /** The form, if they may see it (or edit it). If not, 403 and it's logged. */
@@ -302,15 +319,9 @@ export class PatientFormService {
     });
     const admission = await this.access.find(id, db);
     const answers = await this.access.answers(admission, db, { latest: true });
-    const { assignedAt } = admission;
-    const added = admission.addedSections.filter(
-      (s) =>
-        !s.removedAt &&
-        // Added later: only for who did it, and Dirección (criterion 6).
-        (s.createdAt <= assignedAt! ||
-          s.createdById === user.id ||
-          recordScopeOf(user) === 'all'),
-    );
+    // Also the ones added after assigning: whoever treats them sees the
+    // whole form (HU-16, criterion 6, as changed on 28/12).
+    const added = admission.addedSections.filter((s) => !s.removedAt);
     return {
       patient,
       admission,
@@ -323,10 +334,14 @@ export class PatientFormService {
     };
   }
 
-  private async pageOf(
-    { patient, admission, formIds, sections, answers, canEdit }: View,
-    user: SessionUser,
-  ): Promise<PatientFormPage> {
+  private async pageOf({
+    patient,
+    admission,
+    formIds,
+    sections,
+    answers,
+    canEdit,
+  }: View): Promise<PatientFormPage> {
     const forms = await this.prisma.admission.findMany({
       where: { id: { in: formIds } },
       orderBy: { assignedAt: 'desc' },
@@ -341,7 +356,6 @@ export class PatientFormService {
       sections,
       valueOf(sections, answers, 'JUDICIAL') === 'true',
     );
-    const locked = (q: Question) => LOCKED.includes(q.field) && !manages(user);
     return {
       patientId: patient.id,
       name: shownName(person),
@@ -357,30 +371,8 @@ export class PatientFormService {
         admittedOn: isoDay(f.admittedOn),
       })),
       canEdit,
-      completedSections: shown.filter(
-        (s) => statusOf(s, answers).state === 'COMPLETE',
-      ).length,
-      totalSections: shown.length,
-      sections: shown.map((s) =>
-        sectionItem(s, answers, { edit: canEdit, locked }),
-      ),
+      sections: shown.map((s) => sectionItem(s, answers, { edit: canEdit })),
     };
-  }
-
-  private refuseLocked(
-    section: Section,
-    changes: { questionId: string; entry: number; value: string | null }[],
-    user: SessionUser,
-  ): void {
-    const problems = changes.flatMap(({ questionId, entry, value }) => {
-      const question = section.questions.find((q) => q.id === questionId);
-      if (!question || !LOCKED.includes(question.field)) return [];
-      const key = Answers.key(questionId, entry);
-      if (!manages(user)) return [[key, 'LOCKED']];
-      // They were needed to assign a therapist: corrected, never emptied.
-      return value === null ? [[key, 'REQUIRED']] : [];
-    });
-    if (problems.length > 0) throw invalid(Object.fromEntries(problems));
   }
 
   /** "Ya hay una persona con ese DNI" (criterion 10). */

@@ -182,7 +182,7 @@ describe('Ficha del paciente (e2e)', () => {
 
   it('a section saved after assigning updates the patient, and Admisión keeps the photo', async () => {
     const p = await patientOf();
-    const res = await save(p, { PHONE: '11 4444-4444', EMAIL: null });
+    const res = await save(p, { PHONE: '11 4444-4444', CITY: null });
     expect(res.status).toBe(200);
     expect(valueIn((res.body as PatientFormPage).sections, 'PHONE')).toBe(
       '11 4444-4444',
@@ -233,50 +233,37 @@ describe('Ficha del paciente (e2e)', () => {
   });
 
   describe('DNI y fecha de nacimiento', () => {
-    it('only Dirección changes them after assigning', async () => {
-      const p = await patientOf();
-      const form = await formOf(p.patientId);
-      const locked = form.sections
-        .flatMap((s) => s.questions)
-        .filter((q) => q.locked)
-        .map((q) => q.field);
-      expect(
-        locked.toSorted((a, b) => String(a).localeCompare(String(b))),
-      ).toEqual(['BIRTH_DATE', 'NATIONAL_ID']);
-      for (const values of [
-        { NATIONAL_ID: uniqueDni() },
-        { BIRTH_DATE: '1990-01-01' },
-      ]) {
-        const res = await save(p, values);
-        expect(res.status).toBe(400);
-        expect(Object.values((res.body as { fields: object }).fields)).toEqual([
-          'LOCKED',
-        ]);
-      }
-
+    it('the treating therapist changes them too', async () => {
+      const old = uniqueDni();
+      const p = await patientOf({ values: { NATIONAL_ID: old } });
       const dni = uniqueDni();
-      const res = await save(
-        p,
-        { NATIONAL_ID: dni, BIRTH_DATE: '1990-01-01' },
-        director,
-      );
+      const res = await save(p, { NATIONAL_ID: dni, BIRTH_DATE: '1990-01-01' });
       expect(res.status).toBe(200);
-      expect(
-        (res.body as PatientFormPage).sections
-          .flatMap((s) => s.questions)
-          .some((q) => q.locked),
-      ).toBe(false);
       const { person } = await prisma.patient.findUniqueOrThrow({
         where: { id: p.patientId },
         include: { person: true },
       });
       expect(person.nationalId).toBe(dni);
       expect(person.birthDate?.toISOString()).toContain('1990-01-01');
+      // Who the person was before, and since when they're another one.
+      const changes = await prisma.activityChange.findMany({
+        where: { activity: { patientId: p.patientId } },
+        orderBy: { position: 'asc' },
+      });
+      const digits = (dni: string | null) => dni?.replaceAll('.', '');
+      expect([digits(changes[0]!.before), digits(changes[0]!.after)]).toEqual([
+        old,
+        dni,
+      ]);
+      expect([changes[1]!.before, changes[1]!.after]).toEqual([
+        '01/03/1992',
+        '01/01/1990',
+      ]);
     });
 
     it('are corrected, never emptied', async () => {
       const p = await patientOf();
-      const res = await save(p, { NATIONAL_ID: null }, director);
+      const res = await save(p, { NATIONAL_ID: null });
       expect(res.status).toBe(400);
       expect(Object.values((res.body as { fields: object }).fields)).toEqual([
         'REQUIRED',
@@ -293,7 +280,7 @@ describe('Ficha del paciente (e2e)', () => {
         (await formOf(a.patientId)).sections,
         'NATIONAL_ID',
       );
-      const res = await save(a, { NATIONAL_ID: person.nationalId }, director);
+      const res = await save(a, { NATIONAL_ID: person.nationalId });
       expect(res.status).toBe(409);
       expect(res.body).toMatchObject({ code: 'DNI_TAKEN' });
       const after = valueIn(
@@ -318,17 +305,13 @@ describe('Ficha del paciente (e2e)', () => {
         added: true,
         canRemove: true,
         required: false,
-        status: { state: 'EMPTY', missing: 0 },
+        status: { missing: 0, started: false },
       });
       expect(added.questions.map((q) => [q.label, q.type])).toEqual([
         ['Colegio', 'SHORT_TEXT'],
         ['Repitió', 'YES_NO'],
       ]);
       expect(page.ready).toBe(true);
-      expect(page.totalSections).toBe(page.sections.length);
-      const row = await prisma.admission.findUniqueOrThrow({ where: { id } });
-      expect(row.totalSections).toBe(page.totalSections);
-
       await admissions
         .put(`${url}/${added.id}`, {
           answers: [
@@ -401,11 +384,12 @@ describe('Ficha del paciente (e2e)', () => {
       }
     });
 
-    it('added after assigning: only for who did it and Dirección', async () => {
+    it('added after assigning: everyone who treats them sees it', async () => {
       const p = await patientOf();
       const page = (await add(p).expect(201)).body as PatientFormPage;
       expect(lastOf(page)).toMatchObject({ title: 'Escuela', added: true });
       expect(lastOf(await formOf(p.patientId, director)).title).toBe('Escuela');
+      // Admisión keeps the photo of when it was assigned.
       const photo = (await admissions.get(`/admissions/${p.admissionId}`))
         .body as AdmissionPage;
       expect(photo.sections.some((s) => s.added)).toBe(false);
@@ -421,17 +405,10 @@ describe('Ficha del paciente (e2e)', () => {
       });
       const his = await formOf(p.patientId, other);
       expect(his.canEdit).toBe(true);
-      expect(his.sections.some((s) => s.added)).toBe(false);
-      // Nor does the error of a repeated name tell there is one.
-      await add(p, other).expect(201);
-      const hers = lastOf(page);
-      const res = await other.delete(
-        `/patients/${p.patientId}/form/${p.admissionId}/sections/${hers.id}`,
-      );
-      expect(res.status).toBe(404);
-      expect(
-        (await formOf(p.patientId, director)).sections.filter((s) => s.added),
-      ).toHaveLength(2);
+      expect(lastOf(his)).toMatchObject({ title: 'Escuela', added: true });
+      const repeated = await add(p, other);
+      expect(repeated.status).toBe(409);
+      expect(repeated.body).toMatchObject({ code: 'SECTION_NAME_TAKEN' });
     });
 
     it('is removed only while blank, and never one of the model', async () => {
@@ -502,11 +479,83 @@ describe('Ficha del paciente (e2e)', () => {
       .get(`/patients/${first.patientId}/form?admission=${id}`)
       .expect(403);
 
-    await save(first, { PHONE: '11 8888-8888' });
+    const newDni = uniqueDni();
+    await save(first, { PHONE: '11 8888-8888', NATIONAL_ID: newDni });
     const his = await formOf(first.patientId, other);
     expect(his.admissionId).toBe(id);
     expect(valueIn(his.sections, 'PHONE')).toBe('11 8888-8888');
+    expect(valueIn(his.sections, 'NATIONAL_ID')).toBe(newDni);
     expect((await formOf(first.patientId, director)).forms).toHaveLength(2);
+  });
+
+  it('the guardian is the contact, then someone else: in the patient and in their other form', async () => {
+    const dni = uniqueDni();
+    const child = await patientOf({
+      form: 'CHILD',
+      values: {
+        NATIONAL_ID: dni,
+        GUARDIAN_IS_CONTACT: 'true',
+        CONTACT_NAME: [],
+        CONTACT_RELATIONSHIP: [],
+        CONTACT_PHONE: [],
+        CONTACT_ADDRESS: [],
+      },
+    });
+    // The adult form doesn't ask who the guardian is.
+    const { id } = await prepare({ values: { NATIONAL_ID: dni } });
+    await prisma.admission.update({
+      where: { id },
+      data: { personConfirmed: true },
+    });
+    await admissions
+      .post(`/admissions/${id}/assign`, {
+        areaId: areas.education,
+        therapistId: bruno.userId,
+      })
+      .expect(204);
+    const contact = async () =>
+      (
+        (await therapist.get(`/patients/${child.patientId}`))
+          .body as PatientPage
+      ).emergencyContact;
+    const adult = async (field: QuestionField) =>
+      valueIn((await formOf(child.patientId, other)).sections, field);
+
+    // Theirs again, and with another phone.
+    const same = await save(child, {
+      GUARDIAN_IS_CONTACT: 'true',
+      GUARDIAN_PHONE: '11 4444-4444',
+    });
+    expect(same.status).toBe(200);
+    expect(await contact()).toEqual({
+      name: 'Marta Paredes',
+      relationship: 'madre',
+      phone: '11 4444-4444',
+    });
+    expect(await adult('CONTACT_PHONE')).toBe('11 4444-4444');
+
+    const another = await save(child, {
+      GUARDIAN_IS_CONTACT: null,
+      CONTACT_NAME: 'Raúl Ficha',
+      CONTACT_RELATIONSHIP: 'tío',
+      CONTACT_PHONE: '11 3333-3333',
+    });
+    expect(another.status).toBe(200);
+    expect(await contact()).toEqual({
+      name: 'Raúl Ficha',
+      relationship: 'tío',
+      phone: '11 3333-3333',
+    });
+    expect(await adult('CONTACT_NAME')).toBe('Raúl Ficha');
+    const active = await prisma.patientContact.findMany({
+      where: { patientId: child.patientId, active: true },
+      include: { person: true },
+      orderBy: { person: { firstName: 'asc' } },
+    });
+    expect(active.map((c) => [c.person.firstName, c.isLegalGuardian])).toEqual([
+      ['Marta', true],
+      ['Raúl', false],
+    ]);
   });
 
   it('two people in the same section keep both changes', async () => {

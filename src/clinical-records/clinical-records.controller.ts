@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  ParseIntPipe,
   ParseUUIDPipe,
   Post,
   Query,
@@ -115,21 +116,20 @@ export class ClinicalRecordsController {
 
   /**
    * GET /clinical-records/:id/evolutions → 10 evolutions. `period` filters
-   * ("last_3_months", "last_12_months" or a year) and `after=<evolutionId>`
-   * brings the next ones.
+   * ("last_3_months", "last_12_months" or a year) and `page` starts at 1.
    */
   @Get(':id/evolutions')
   evolutions(
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Query('after', new ParseUUIDPipe({ optional: true }))
-    after: string | undefined,
+    @Query('page', new ParseIntPipe({ optional: true }))
+    page: number | undefined,
     @Query('period') period: unknown,
     @CurrentSession() session: ValidSession,
     @Req() req: Request,
   ): Promise<EvolutionsPage> {
     return this.records.evolutions(
       id,
-      { after, period: parsePeriod(period) },
+      { page: Math.max(1, page ?? 1), period: parsePeriod(period) },
       session.user,
       originOf(req),
     );

@@ -62,7 +62,7 @@ describe('Team · member page (e2e)', () => {
       disabledAt: null,
       isSelf: false,
       treatsPatients: true,
-      patients: { inTreatment: [], closed: [] },
+      patients: { inTreatment: 0, closed: 0 },
     });
     expect(member.file).toHaveLength(5);
     expect(member.file[0]).toMatchObject({

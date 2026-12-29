@@ -118,7 +118,8 @@ function printEntry(pdf: PdfWriter, entry: Entry): void {
   if (entry.type === 'diagnosis') {
     pdf.text(heading, { size: 13, bold: true, after: 2 });
     const kind = entry.status === 'DEFINITIVE' ? 'definitivo' : 'presuntivo';
-    pdf.text(`Diagnóstico ${kind}`, { ...MUTED, after: 8 });
+    const error = entry.wrong ? ' · Error: se corrigió después' : '';
+    pdf.text(`Diagnóstico ${kind}${error}`, { ...MUTED, after: 8 });
     pdf.text(entry.text);
     pdf.text(
       ['Registrado por ' + entry.recordedByName, license(entry.licenseNumber)]

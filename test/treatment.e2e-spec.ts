@@ -77,6 +77,32 @@ describe('Tratamiento (e2e)', () => {
       expect(JSON.stringify(logs)).not.toContain('Ansiedad');
     });
 
+    it('corrects the one in force, which stays marked (criterion 6)', async () => {
+      const record = await newRecord(prisma, ana.userId);
+      const path = `/clinical-records/${record.id}/diagnoses`;
+      const post = (text: string, correctsId?: string) =>
+        therapist.post(path, { status: 'PRESUMPTIVE', text, correctsId });
+      const list = async () =>
+        (await therapist.get(path).expect(200)).body as DiagnosisEntry[];
+      await post('Fobia').expect(204);
+      const [wrong] = await list();
+      await post('Fobia', wrong!.id).expect(400);
+      await post('Fobia social', wrong!.id).expect(204);
+      const history = await list();
+      expect(history.map((d) => [d.text, d.wrong])).toEqual([
+        ['Fobia social', false],
+        ['Fobia', true],
+      ]);
+      // It was corrected already: it isn't the one in force.
+      const late = await post('Otro', wrong!.id).expect(409);
+      expect(late.body).toMatchObject({ code: 'DIAGNOSIS_CHANGED' });
+      const logs = await prisma.activityLog.findMany({
+        where: { clinicalRecordId: record.id, action: 'diagnosis_corrected' },
+      });
+      expect(logs).toHaveLength(1);
+      expect(JSON.stringify(logs)).not.toContain('Fobia');
+    });
+
     it('needs the status and a text of up to 300 characters (criterion 2)', async () => {
       const record = await newRecord(prisma, ana.userId);
       const path = `/clinical-records/${record.id}/diagnoses`;

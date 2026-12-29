@@ -37,11 +37,7 @@ export interface Member {
   status: MemberStatus;
   roles: string[];
   areas: string[];
-  /**
-   * Patients assigned, only for therapists. Always null for now: the count
-   * is unknown until "Asignar paciente a terapeuta", and a made-up 0 would be
-   * false clinical data (the front end shows "—" for therapists).
-   */
+  /** Patients in treatment with them; null for who doesn't treat any. */
   patientCount: number | null;
   pending: PendingItem[];
   /** Only while the invitation is pending or expired. */
@@ -61,6 +57,8 @@ export const memberInclude = {
     },
   },
   areas: { include: { area: true } },
+  // Only what it takes to count patients.
+  clinicalRecords: { select: { patientId: true, closedAt: true } },
   // The current link: not used and not replaced by a resend.
   invitations: {
     where: { usedAt: null, supersededAt: null },
@@ -77,6 +75,26 @@ export type MemberRow = Prisma.UserGetPayload<{
 export const TEAM_MEMBERS = {
   status: { not: 'INVITATION_CANCELLED' },
 } satisfies Prisma.UserWhereInput;
+
+const treatsPatients = (row: MemberRow) =>
+  row.roles.some(({ role }) =>
+    role.permissions.some((p) => p.permission === 'RECORDS_TREAT'),
+  );
+
+/**
+ * People, not records: someone they treat in two areas counts once, and is
+ * in treatment while any of the two is open (as in "Mis pacientes").
+ */
+function patientsOf(row: MemberRow): { inTreatment: number; closed: number } {
+  const all = new Set(row.clinicalRecords.map((r) => r.patientId));
+  const inTreatment = new Set(
+    row.clinicalRecords.filter((r) => !r.closedAt).map((r) => r.patientId),
+  );
+  return {
+    inTreatment: inTreatment.size,
+    closed: all.size - inTreatment.size,
+  };
+}
 
 export function toMember(row: MemberRow, now: Date): Member {
   const invitation = row.invitations[0];
@@ -106,7 +124,7 @@ export function toMember(row: MemberRow, now: Date): Member {
     status,
     roles,
     areas: row.areas.map((ua) => ua.area.name).sort(byName),
-    patientCount: null,
+    patientCount: treatsPatients(row) ? patientsOf(row).inTreatment : null,
     pending: pendingOf(row),
     invitation:
       row.status === 'INVITATION_PENDING' && invitation
@@ -204,11 +222,8 @@ export interface MemberDetail extends Member {
   isSelf: boolean;
   /** Has the "Pacientes" section: a role that treats patients (HU-06, criterion 5). */
   treatsPatients: boolean;
-  /**
-   * Empty until "Asignar paciente a terapeuta": the screen shows "No tiene
-   * pacientes asignados."
-   */
-  patients: { inTreatment: never[]; closed: never[] };
+  /** How many, never who: this page is open to people who can't see them. */
+  patients: { inTreatment: number; closed: number };
   file: FileItem[];
   pendingDetails: PendingDetail[];
 }
@@ -233,10 +248,8 @@ export function toMemberDetail(
         ? (row.disabledAt?.toISOString() ?? null)
         : null,
     isSelf: row.id === viewerId,
-    treatsPatients: row.roles.some(({ role }) =>
-      role.permissions.some((p) => p.permission === 'RECORDS_TREAT'),
-    ),
-    patients: { inTreatment: [], closed: [] },
+    treatsPatients: treatsPatients(row),
+    patients: patientsOf(row),
     file,
     pendingDetails:
       row.status === 'ACTIVE'

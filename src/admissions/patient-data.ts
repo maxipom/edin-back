@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   Prisma,
   QuestionField,
@@ -8,6 +9,7 @@ import {
   type AnswerValue,
   Answers,
   FORM_SECTIONS,
+  guardianIsContact,
   MAX_ENTRIES,
   questionOf,
   type Section,
@@ -18,6 +20,7 @@ import {
   GROUP_FIELDS,
   insuranceLine,
   PERSON_FIELDS,
+  personalValue,
   readGroup,
 } from './known-person.js';
 
@@ -62,6 +65,7 @@ export async function savePatient(
       email: read('EMAIL'),
       address: read('ADDRESS'),
       city: read('CITY'),
+      province: read('PROVINCE'),
     }),
   };
   let personId: string;
@@ -134,24 +138,54 @@ async function replaceContacts(
       ? { isEmergencyContact: false }
       : { isLegalGuardian: false },
   });
-  for (const [position, c] of readGroup(sections, answers, group).entries()) {
-    await tx.patientContact.create({
-      data: {
-        isEmergencyContact: emergency,
-        isLegalGuardian: !emergency,
-        position,
-        relationship: c.CONTACT_RELATIONSHIP ?? c.GUARDIAN_RELATIONSHIP ?? '',
-        patient: { connect: { id: patientId } },
-        person: {
-          create: {
-            ...contactName(c.CONTACT_NAME ?? c.GUARDIAN_NAME ?? ''),
-            phone: c.CONTACT_PHONE ?? c.GUARDIAN_PHONE ?? null,
-            address: c.CONTACT_ADDRESS ?? null,
-          },
-        },
-      },
-    });
-  }
+  // Written in two queries, however many they are: assigning a therapist
+  // does this inside a long transaction. The ids are made here because
+  // createMany() doesn't return them.
+  const people = readGroup(sections, answers, group).map((values) => ({
+    personId: randomUUID(),
+    values,
+  }));
+  if (people.length === 0) return;
+  await tx.person.createMany({
+    data: people.map(({ personId, values: c }) => ({
+      id: personId,
+      ...contactName(c.CONTACT_NAME ?? c.GUARDIAN_NAME ?? ''),
+      phone: c.CONTACT_PHONE ?? c.GUARDIAN_PHONE ?? null,
+      address: c.CONTACT_ADDRESS ?? null,
+    })),
+  });
+  await tx.patientContact.createMany({
+    data: people.map(({ personId, values: c }, position) => ({
+      patientId,
+      personId,
+      isEmergencyContact: emergency,
+      isLegalGuardian: !emergency,
+      position,
+      relationship: c.CONTACT_RELATIONSHIP ?? c.GUARDIAN_RELATIONSHIP ?? '',
+    })),
+  });
+}
+
+/**
+ * The groups whose people are others now. The guardian's data is also the
+ * contact's when they're the same person.
+ */
+function changedGroups(
+  sections: readonly Section[],
+  answers: Answers,
+  changed: ReadonlySet<QuestionField>,
+): QuestionGroup[] {
+  const any = (group: QuestionGroup) =>
+    GROUP_FIELDS[group].some((field) => changed.has(field));
+  const guardian = any('LEGAL_GUARDIAN');
+  const contact =
+    any('EMERGENCY_CONTACT') ||
+    changed.has('GUARDIAN_IS_CONTACT') ||
+    (guardian && guardianIsContact(sections, answers));
+  return [
+    ...(contact ? (['EMERGENCY_CONTACT'] as const) : []),
+    ...(guardian ? (['LEGAL_GUARDIAN'] as const) : []),
+  ];
 }
 
 /** Person's column of each answer that is copied as it is. */
@@ -162,6 +196,7 @@ const COLUMNS = {
   EMAIL: 'email',
   ADDRESS: 'address',
   CITY: 'city',
+  PROVINCE: 'province',
   NATIONAL_ID: 'nationalId',
 } as const satisfies Partial<
   Record<QuestionField, keyof Prisma.PersonUncheckedUpdateInput>
@@ -213,10 +248,8 @@ export async function updatePatient(
       },
     });
   }
-  for (const group of ['EMERGENCY_CONTACT', 'LEGAL_GUARDIAN'] as const) {
-    if (GROUP_FIELDS[group].some((f) => changed.has(f))) {
-      await replaceContacts(tx, patientId, group, sections, answers);
-    }
+  for (const group of changedGroups(sections, answers, changed)) {
+    await replaceContacts(tx, patientId, group, sections, answers);
   }
 }
 
@@ -233,9 +266,7 @@ export async function shareAnswers(
   changed: ReadonlySet<QuestionField>,
 ): Promise<void> {
   // A contact is copied whole, with everyone in its group.
-  const groups = (['EMERGENCY_CONTACT', 'LEGAL_GUARDIAN'] as const).filter(
-    (group) => GROUP_FIELDS[group].some((f) => changed.has(f)),
-  );
+  const groups = changedGroups(sections, answers, changed);
   const slots = [
     ...[...PERSON_FIELDS, 'NATIONAL_ID' as const]
       .filter((field) => changed.has(field))
@@ -262,16 +293,26 @@ export async function shareAnswers(
   const answeredAt = new Date();
   for (const other of others) {
     const theirs = new Answers(other.answers);
+    const their = other.template.sections;
     const rows = slots.flatMap(({ field, entries }): AnswerValue[] => {
-      const question = questionOf(other.template.sections, field);
+      const question = questionOf(their, field);
       // Each form asks for its own things.
       if (!question || !questionOf(sections, field)) return [];
       return Array.from({ length: entries }, (_, entry) => ({
         questionId: question.id,
         entry,
-        value: valueOf(sections, answers, field, entry),
+        value: personalValue(sections, answers, field, entry),
       })).filter((a) => theirs.get(a.questionId, a.entry) !== a.value);
     });
+    // Whether the contact is the guardian, or someone else: also from a form
+    // that doesn't ask, where the contact always has their own data.
+    const same = questionOf(their, 'GUARDIAN_IS_CONTACT');
+    if (same && groups.includes('EMERGENCY_CONTACT')) {
+      const value = valueOf(sections, answers, 'GUARDIAN_IS_CONTACT');
+      if (theirs.get(same.id) !== value) {
+        rows.push({ questionId: same.id, entry: 0, value });
+      }
+    }
     await tx.admissionAnswer.createMany({
       data: rows.map((row) => ({
         ...row,

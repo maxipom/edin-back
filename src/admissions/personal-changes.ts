@@ -25,7 +25,7 @@ const PERSONAL: ReadonlySet<QuestionField | null> = new Set<QuestionField>([
 
 const GROUP_LABEL: Record<QuestionGroup, string> = {
   EMERGENCY_CONTACT: 'Contacto de emergencia',
-  LEGAL_GUARDIAN: 'Responsable',
+  LEGAL_GUARDIAN: 'Persona a cargo',
 };
 
 /** "30123456" → "30.123.456". */
@@ -43,7 +43,9 @@ function labelOf({ group, label }: Question, entry: number): string {
 
 function shown({ field }: Question, value: string | null): string | null {
   if (value === null) return null;
-  if (field === 'NATIONAL_ID') return dottedDni(value);
+  if (field === 'NATIONAL_ID' || field === 'GUARDIAN_NATIONAL_ID') {
+    return dottedDni(value);
+  }
   return field === 'BIRTH_DATE' ? slashDate(value) : value;
 }
 

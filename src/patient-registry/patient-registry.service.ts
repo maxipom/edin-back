@@ -22,6 +22,7 @@ import {
   reopenedDay,
 } from '../clinical-records/patients.service.js';
 import { nameKey } from '../common/name-key.js';
+import { shownPage } from '../common/pages.js';
 import { dueAt, issuesCopies } from '../copies/copy-request.js';
 import type {
   AdmissionForm,
@@ -73,8 +74,8 @@ export interface AdmissionPersonRow extends PersonRow {
   form: AdmissionForm;
   judicial: boolean;
   ready: boolean;
-  completedSections: number;
-  totalSections: number;
+  /** "Falta 1 dato"; 0 when it's ready. */
+  missingValues: number;
 }
 
 /** "Tratamiento cerrado" (criterion 6). */
@@ -230,10 +231,7 @@ export class PatientRegistryService {
       CLOSED: closed.filter((p) => matches(p, search)),
     };
     const total = found[search.tab].length;
-    const page = Math.min(
-      search.page,
-      Math.max(1, Math.ceil(total / PAGE_SIZE)),
-    );
+    const page = shownPage(search.page, PAGE_SIZE, total);
     const cut = <T>(tab: RegistryTab, all: () => T[]): T[] =>
       search.tab === tab
         ? all().slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
@@ -347,8 +345,7 @@ const admissionRows = (
     form: a.template.form,
     judicial: a.judicial,
     ready: a.ready,
-    completedSections: a.completedSections,
-    totalSections: a.totalSections,
+    missingValues: a.missingValues,
   }));
 
 function toPerson(

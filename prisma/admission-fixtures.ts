@@ -6,6 +6,8 @@ import {
   Answers,
   FORM_SECTIONS,
   MAX_ENTRIES,
+  type Question,
+  shownSections,
   summaryOf,
 } from '../src/admissions/admission-form.js';
 import type {
@@ -39,6 +41,7 @@ export const CONTACT_VALUES = {
   PHONE: '11 5555-1234',
   ADDRESS: 'Av. Siempreviva 742',
   CITY: 'CABA',
+  PROVINCE: 'CABA',
   CONTACT_NAME: 'Marta Paredes',
   CONTACT_RELATIONSHIP: 'madre',
   CONTACT_PHONE: '11 5555-9876',
@@ -49,6 +52,13 @@ export const CONTACT_VALUES = {
   REASON:
     'Consulta por angustia en el trabajo y dificultades para dormir desde hace unos meses.',
 } as const satisfies Partial<Record<QuestionField, string>>;
+
+/** The rest have few rules: any text will do. */
+function anyValue({ type, options }: Question): string {
+  if (type === 'YES_NO') return 'false';
+  if (type === 'CHECKBOX' || type === 'CHOICES') return 'true';
+  return type === 'CHOICE' ? options[0]!.label : 'Sin particularidades.';
+}
 
 export async function createAdmission(db: Db, a: AdmissionInput) {
   const template = await db.formTemplate.findFirstOrThrow({
@@ -61,7 +71,8 @@ export async function createAdmission(db: Db, a: AdmissionInput) {
     ...a.values,
     FULL_NAME: a.fullName,
   };
-  const answers = template.sections.flatMap((section, index) =>
+  const sections = shownSections(template.sections, values.JUDICIAL === 'true');
+  const answers = sections.flatMap((section, index) =>
     section.questions.flatMap((q) => {
       const known = q.field && values[q.field];
       if (known) {
@@ -70,15 +81,8 @@ export async function createAdmission(db: Db, a: AdmissionInput) {
           .slice(0, q.group ? MAX_ENTRIES[q.group] : 1)
           .map((value, entry) => ({ questionId: q.id, entry, value }));
       }
-      // The rest have no rules: any text will do.
       return index < (a.completeSections ?? 0) && !q.field
-        ? [
-            {
-              questionId: q.id,
-              entry: 0,
-              value: q.type === 'YES_NO' ? 'false' : 'Sin particularidades.',
-            },
-          ]
+        ? [{ questionId: q.id, entry: 0, value: anyValue(q) }]
         : [];
     }),
   );

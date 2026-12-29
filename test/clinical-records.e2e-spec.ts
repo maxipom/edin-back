@@ -387,6 +387,7 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
       expect(page.clinicalRecords).toEqual([
         {
           id: luciaRecord,
+          isOwn: true,
           area: 'Psicología',
           therapistName: 'Ana Gómez',
           closedAt: null,
@@ -537,7 +538,9 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
         isTreatingTherapist: true,
         canAddNote: true,
         canViewActivity: false,
-        hasMore: true,
+        page: 1,
+        pageSize: 10,
+        total: 12,
       });
       expect(page.evolutions).toHaveLength(10);
       const [first] = page.evolutions;
@@ -556,21 +559,20 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
       expect(page.evolutions[1]!.sessionDate).toBe(daysAgo(30));
     });
 
-    it('"Ver más evoluciones" brings the rest (criterion 7)', async () => {
-      const first = (
-        await get(`/clinical-records/${luciaRecord}`, therapist).expect(200)
-      ).body as ClinicalRecordPage;
-      const last = first.evolutions.at(-1)!;
-      const res = await get(
-        `/clinical-records/${luciaRecord}/evolutions?after=${last.id}`,
-        therapist,
-      ).expect(200);
-      const more = res.body as EvolutionsPage;
-      expect(more.hasMore).toBe(false);
-      expect(more.evolutions.map((e) => e.sessionDate)).toEqual([
+    it('the other pages bring the rest (criterion 7)', async () => {
+      const path = `/clinical-records/${luciaRecord}/evolutions`;
+      const second = (await get(`${path}?page=2`, therapist).expect(200))
+        .body as EvolutionsPage;
+      expect(second).toMatchObject({ page: 2, pageSize: 10, total: 12 });
+      expect(second.evolutions.map((e) => e.sessionDate)).toEqual([
         daysAgo(23 + 7 * 10),
         daysAgo(23 + 7 * 11),
       ]);
+      // One that no longer exists: the last.
+      const last = (await get(`${path}?page=99`, therapist).expect(200))
+        .body as EvolutionsPage;
+      expect(last).toEqual(second);
+      await get(`${path}?page=x`, therapist).expect(400);
     });
 
     it('Dirección reads it without the therapist actions (criterion 3)', async () => {
@@ -604,19 +606,12 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
       await get(`${path}/evolutions?period=nope`, other).expect(400);
     });
 
-    it('"Ver más" keeps the period', async () => {
+    it('the pages keep the period', async () => {
       const path = `/clinical-records/${luciaRecord}/evolutions?period=last_12_months`;
-      const first = (await get(path, therapist).expect(200))
+      const next = (await get(`${path}&page=2`, therapist).expect(200))
         .body as EvolutionsPage;
-      expect(first.hasMore).toBe(true);
-      const next = (
-        await get(
-          `${path}&after=${first.evolutions.at(-1)!.id}`,
-          therapist,
-        ).expect(200)
-      ).body as EvolutionsPage;
+      expect(next).toMatchObject({ page: 2, total: 12 });
       expect(next.evolutions).toHaveLength(2);
-      expect(next.hasMore).toBe(false);
     });
 
     it('anyone else gets 403, and every opening is logged (criterion 10)', async () => {
@@ -625,7 +620,7 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
       );
       expect(res.body).toMatchObject({ code: 'RECORD_FORBIDDEN' });
       await get(
-        `/clinical-records/${luciaRecord}/evolutions?after=${luciaRecord}`,
+        `/clinical-records/${luciaRecord}/evolutions?page=2`,
         other,
       ).expect(403);
       await get(`/clinical-records/${luciaRecord}`, secretary).expect(403);
@@ -663,24 +658,6 @@ describe('Historias clínicas · HU-20, HU-22, HU-24 (e2e)', () => {
         clinicalRecordId: luciaRecord,
         actorRole: 'Admisión',
       });
-    });
-
-    it('only a signed evolution of the record works as "after"', async () => {
-      const draft = await prisma.evolution.findFirstOrThrow({
-        where: { clinicalRecordId: luciaRecord, signatureId: null },
-      });
-      const elsewhere = await prisma.evolution.findFirstOrThrow({
-        where: {
-          clinicalRecordId: { not: luciaRecord },
-          signatureId: { not: null },
-        },
-      });
-      for (const after of [draft.id, elsewhere.id]) {
-        await get(
-          `/clinical-records/${luciaRecord}/evolutions?after=${after}`,
-          therapist,
-        ).expect(404);
-      }
     });
 
     it('reading evolutions without opening the record is logged too', async () => {

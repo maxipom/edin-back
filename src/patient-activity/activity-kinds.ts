@@ -33,6 +33,7 @@ export const ACTIVITY_KINDS = {
     'clinical_record_reopened',
     'evolution_draft_discarded',
     'diagnosis_recorded',
+    'diagnosis_corrected',
     'record_access_granted',
     'record_access_revoked',
   ],
@@ -55,6 +56,9 @@ export const ACTIVITY_KIND_NAMES = Object.keys(
  * one visit), but isn't another opening.
  */
 export const KEEPS_READING = 'clinical_record_evolutions_viewed';
+
+/** With autosave, one per pause while writing: they're told as one. */
+export const SAVES = ['patient_form_section_saved', 'admission_section_saved'];
 
 /** The actions to look for. A denied attempt is always an access. */
 export function shownActions(kind?: ActivityKind): string[] {

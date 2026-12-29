@@ -4,10 +4,15 @@ import { canRead } from '../clinical-records/clinical-access.js';
 import { centerDay, isoDay } from '../clinical-records/clinical-dates.js';
 import { shownName } from '../clinical-records/clinical-names.js';
 import { nameKey } from '../common/name-key.js';
+import { shownPage } from '../common/pages.js';
 import type { AdmissionForm, Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { admissionAge, admissionName, oneLine } from './admission-form.js';
-import type { AdmissionTab, SearchInput } from './admissions.schemas.js';
+import {
+  type AdmissionSort,
+  type AdmissionTab,
+  type SearchInput,
+} from './admissions.schemas.js';
 import { REGISTERS_ADMISSIONS } from './admissions.service.js';
 
 /** A row of "Admisiones" (HU-15, criteria 6 to 8). */
@@ -22,8 +27,8 @@ export interface AdmissionRow {
   reason: string | null;
   inChargeName: string;
   ready: boolean;
-  completedSections: number;
-  totalSections: number;
+  /** "Falta 1 dato"; 0 when it's ready. */
+  missingValues: number;
   /** Tab "Iniciaron tratamiento". */
   started: {
     therapistName: string;
@@ -41,8 +46,10 @@ export interface AdmissionList {
   counts: Record<AdmissionTab, number>;
   /** Without filters: "[N] en curso · [N] listas para asignar terapeuta". */
   totals: { inProgress: number; ready: number };
+  /** The one shown: the last one if they asked for a later one. */
+  page: number;
+  pageSize: number;
   rows: AdmissionRow[];
-  hasMore: boolean;
 }
 
 export interface PersonOption {
@@ -52,7 +59,7 @@ export interface PersonOption {
 
 /** For the filters and "Nueva admisión". */
 export interface AdmissionOptions {
-  /** The center's day, "YYYY-MM-DD": the date of a new one. */
+  /** The center's day, "YYYY-MM-DD": tells the age while creating one. */
   today: string;
   /** Who's asking: in charge unless they choose someone else. */
   me: string;
@@ -68,19 +75,32 @@ const IN_TAB: Record<AdmissionTab, Prisma.AdmissionWhereInput> = {
   CLOSED: { closedAt: { not: null } },
 };
 
-const ORDER: Record<AdmissionTab, Prisma.AdmissionOrderByWithRelationInput[]> =
-  {
-    // Ready ones first, then the oldest (criterion 6). `id`: always the same
-    // order between two equal ones.
-    IN_PROGRESS: [
+type Order = Prisma.AdmissionOrderByWithRelationInput[];
+
+/** `id` at the end: always the same order between two equal ones. */
+const ORDER: Record<AdmissionTab, Record<AdmissionSort, Order>> = {
+  IN_PROGRESS: {
+    // Ready ones first, then the oldest (criterion 6).
+    PRIORITY: [
       { ready: 'desc' },
       { admittedOn: 'asc' },
       { createdAt: 'asc' },
       { id: 'asc' },
     ],
-    STARTED: [{ assignedAt: 'desc' }, { id: 'asc' }],
-    CLOSED: [{ closedAt: 'desc' }, { id: 'asc' }],
-  };
+    NAME: [{ searchKey: 'asc' }, { id: 'asc' }],
+    OLDEST: [{ admittedOn: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+  },
+  STARTED: {
+    PRIORITY: [{ assignedAt: 'desc' }, { id: 'asc' }],
+    NAME: [{ searchKey: 'asc' }, { id: 'asc' }],
+    OLDEST: [{ assignedAt: 'asc' }, { id: 'asc' }],
+  },
+  CLOSED: {
+    PRIORITY: [{ closedAt: 'desc' }, { id: 'asc' }],
+    NAME: [{ searchKey: 'asc' }, { id: 'asc' }],
+    OLDEST: [{ closedAt: 'asc' }, { id: 'asc' }],
+  },
+};
 
 /** What fits in the row; the rest is in the admission. */
 const REASON_LENGTH = 160;
@@ -94,46 +114,53 @@ export class AdmissionsListService {
     const filters = filtersOf(input);
     const count = (...where: Prisma.AdmissionWhereInput[]) =>
       this.prisma.admission.count({ where: { AND: where } });
-    const [inProgress, started, closed, allInProgress, ready, found] =
+    const [inProgress, started, closed, allInProgress, ready] =
       await Promise.all([
         count(filters, IN_TAB.IN_PROGRESS),
         count(filters, IN_TAB.STARTED),
         count(filters, IN_TAB.CLOSED),
         count(IN_TAB.IN_PROGRESS),
         count(IN_TAB.IN_PROGRESS, { ready: true }),
-        this.prisma.admission.findMany({
-          where: { AND: [filters, IN_TAB[input.tab]] },
-          orderBy: ORDER[input.tab],
-          // One more, to know if there are more.
-          take: input.limit + 1,
-          include: {
-            template: { select: { form: true } },
-            inCharge: { select: { person: true } },
-            clinicalRecord: {
-              select: {
-                therapistId: true,
-                therapist: { select: { person: true } },
-                area: { select: { name: true } },
-              },
-            },
-            closures: {
-              orderBy: { closedAt: 'desc' },
-              take: 1,
-              include: { closedBy: { select: { person: true } } },
-            },
-          },
-        }),
       ]);
-    const page = found.slice(0, input.limit);
+    const counts = {
+      IN_PROGRESS: inProgress,
+      STARTED: started,
+      CLOSED: closed,
+    };
+    const { pageSize } = input;
+    const page = shownPage(input.page, pageSize, counts[input.tab]);
+    const found = await this.prisma.admission.findMany({
+      where: { AND: [filters, IN_TAB[input.tab]] },
+      orderBy: ORDER[input.tab][input.sort],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      include: {
+        template: { select: { form: true } },
+        inCharge: { select: { person: true } },
+        clinicalRecord: {
+          select: {
+            therapistId: true,
+            therapist: { select: { person: true } },
+            area: { select: { name: true } },
+          },
+        },
+        closures: {
+          orderBy: { closedAt: 'desc' },
+          take: 1,
+          include: { closedBy: { select: { person: true } } },
+        },
+      },
+    });
     const reasons =
       input.tab === 'IN_PROGRESS'
-        ? await this.reasonsOf(page.map((a) => a.id))
+        ? await this.reasonsOf(found.map((a) => a.id))
         : new Map<string, string | null>();
     return {
-      counts: { IN_PROGRESS: inProgress, STARTED: started, CLOSED: closed },
+      counts,
       totals: { inProgress: allInProgress, ready },
-      hasMore: found.length > input.limit,
-      rows: page.map((a): AdmissionRow => {
+      page,
+      pageSize,
+      rows: found.map((a): AdmissionRow => {
         const record = a.clinicalRecord;
         const closure = a.closures[0];
         return {
@@ -146,8 +173,7 @@ export class AdmissionsListService {
           reason: reasons.get(a.id) ?? null,
           inChargeName: shownName(a.inCharge.person),
           ready: a.ready,
-          completedSections: a.completedSections,
-          totalSections: a.totalSections,
+          missingValues: a.missingValues,
           started:
             a.assignedAt && record
               ? {
