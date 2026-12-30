@@ -268,11 +268,14 @@ describe('Registro de actividad del paciente (e2e)', () => {
     expect(all.events[0]).toMatchObject({ action: 'clinical_record_closed' });
     const records = await exported({ kind: 'RECORDS', record: r.id });
     expect(records.events).toHaveLength(1);
+    const old = await exported({ until: all.events[1]!.at });
+    expect(old.total).toBe(52);
 
     const copies = await activity(r.patientId, '?kind=COPIES');
     expect(copies.events).toMatchObject([
-      { action: 'patient_activity_exported', area: 'Psicología' },
-      { action: 'patient_activity_exported', area: null },
+      { action: 'patient_activity_exported', details: '52', area: null },
+      { details: '1 · RECORDS', area: 'Psicología' },
+      { details: '53', area: null },
     ]);
   });
 

@@ -173,6 +173,8 @@ export class PatientActivityService {
       clinicalRecordId: patient.clinicalRecords.find(
         (r) => r.id === filters.record,
       )?.id,
+      // How many came out, and of which kind.
+      details: [events.length, filters.kind].filter(Boolean).join(' · '),
       outcome: 'success',
     });
     return { events, total: visits.total };
