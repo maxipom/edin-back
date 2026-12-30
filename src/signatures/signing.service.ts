@@ -27,11 +27,10 @@ export const MAX_SIGNING_ATTEMPTS = 5;
  * In what capacity they sign: decides which of their roles is printed on
  * the signature when they have several.
  */
-export type SignAs = 'therapist' | 'direction' | 'copies';
+export type SignAs = 'therapist' | 'copies';
 
 const CAPACITY: Record<SignAs, { key: RoleKey; permission: PermissionCode }> = {
   therapist: { key: 'THERAPIST', permission: 'RECORDS_TREAT' },
-  direction: { key: 'DIRECTION', permission: 'RECORDS_MANAGE' },
   copies: { key: 'DIRECTION', permission: 'RECORDS_COPY_ISSUE' },
 };
 

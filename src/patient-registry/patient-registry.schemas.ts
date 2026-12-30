@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export { fieldValidationPipe } from '../common/field-validation.pipe.js';
 
-export const REGISTRY_TABS = ['TREATMENT', 'ADMISSION', 'CLOSED'] as const;
+export const REGISTRY_TABS = ['TREATMENT', 'CLOSED'] as const;
 export type RegistryTab = (typeof REGISTRY_TABS)[number];
 
 /** PRIORITY: what needs attention first, or the newest closed ones. */

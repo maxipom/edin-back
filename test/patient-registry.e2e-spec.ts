@@ -89,7 +89,7 @@ describe('Registro general de pacientes (e2e)', () => {
       treated,
     );
     await patient('Cerrada', [{ opened: 90, closed: 10 }]);
-    // Closed, but asking to come back: only in "En admisión".
+    // Closed, and asking to come back: still here, besides "Admisiones".
     await patient('Vuelve', [{ opened: 90, closed: 30 }], back);
     for (const [name, nationalId] of [
       ['Vuelve', back],
@@ -108,7 +108,7 @@ describe('Registro general de pacientes (e2e)', () => {
 
   it('puts each person in only one tab', async () => {
     const page = await search({});
-    expect(page.counts).toEqual({ TREATMENT: 2, ADMISSION: 2, CLOSED: 1 });
+    expect(page.counts).toEqual({ TREATMENT: 2, CLOSED: 2 });
     // Overdue first; both records in their row.
     expect(page.treatment.map((r) => r.name)).toEqual([
       `Álvaro ${LAST}`,
@@ -118,14 +118,7 @@ describe('Registro general de pacientes (e2e)', () => {
       { area: 'Psicología', therapistName: 'Ana Prueba', overdue: true },
       { area: 'Psicopedagogía', overdue: false, therapistActive: true },
     ]);
-    const { admission } = await search({ tab: 'ADMISSION', sort: 'NAME' });
-    expect(admission.map((r) => r.name)).toEqual([
-      `Nueva ${LAST}`,
-      `Vuelve ${LAST}`,
-    ]);
-    expect(admission[0]).toMatchObject({ form: 'ADULT' });
-    // Contacts and DNI are in the form, not here.
-    expect(admission[0]).not.toHaveProperty('phone');
+    // The DNI is in the form, not here.
     expect(page.treatment[0]).not.toHaveProperty('nationalId');
     const { closed } = await search({ tab: 'CLOSED' });
     expect(closed).toMatchObject([
@@ -134,16 +127,26 @@ describe('Registro general de pacientes (e2e)', () => {
         reason: 'Alta acordada',
         closedOn: daysAgo(10),
       },
+      { name: `Vuelve ${LAST}`, closedOn: daysAgo(30) },
     ]);
   });
 
-  it('combines filters, but not on admissions', async () => {
+  it('combines filters', async () => {
     expect((await search({ areaId: ped })).counts).toEqual({
       TREATMENT: 1,
-      ADMISSION: 2,
       CLOSED: 0,
     });
     expect((await search({ q: `alvaro ${LAST}` })).counts.TREATMENT).toBe(1);
+  });
+
+  it('has no tab for admissions: they have their own list', async () => {
+    await director
+      .post('/patient-registry/search', { tab: 'ADMISSION' })
+      .expect(400);
+    expect((await search({ q: `nueva ${LAST}` })).counts).toEqual({
+      TREATMENT: 0,
+      CLOSED: 0,
+    });
   });
 
   it('pages, and gives the last one when asked for one after', async () => {

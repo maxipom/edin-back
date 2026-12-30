@@ -7,7 +7,11 @@ import {
 } from '../prisma/admission-fixtures.js';
 import { createEvolution, type Signer } from '../prisma/clinical-fixtures.js';
 import type { PatientFormPage } from '../src/admissions/patient-form.service.js';
-import type { ActivityPage } from '../src/patient-activity/patient-activity.service.js';
+import { ActivityLogService } from '../src/activity-log/activity-log.service.js';
+import type {
+  ActivityPage,
+  ExportedActivity,
+} from '../src/patient-activity/patient-activity.service.js';
 import type { PrismaService } from '../src/prisma/prisma.service.js';
 import {
   as,
@@ -247,5 +251,45 @@ describe('Registro de actividad del paciente (e2e)', () => {
     await expect(
       prisma.activityLog.update({ where, data: { outcome: 'success' } }),
     ).rejects.toThrow();
+  });
+
+  it('exports every page with the filters, and says who did', async () => {
+    const r = await newRecord(prisma, ana.userId);
+    // More than a page, an hour apart so they aren't gathered.
+    for (let i = 1; i <= 52; i++) await event(r, i * 60);
+    await event(r, 5, { action: 'clinical_record_closed' });
+    const path = `/patients/${r.patientId}/activity/export`;
+    const exported = async (body: object) =>
+      (await director.post(path, body).expect(200)).body as ExportedActivity;
+
+    const all = await exported({});
+    expect(all.total).toBe(53);
+    expect(all.events).toHaveLength(53);
+    expect(all.events[0]).toMatchObject({ action: 'clinical_record_closed' });
+    const records = await exported({ kind: 'RECORDS', record: r.id });
+    expect(records.events).toHaveLength(1);
+    const old = await exported({ until: all.events[1]!.at });
+    expect(old.total).toBe(52);
+
+    const copies = await activity(r.patientId, '?kind=COPIES');
+    expect(copies.events).toMatchObject([
+      { action: 'patient_activity_exported', details: '52', area: null },
+      { details: '1 · RECORDS', area: 'Psicología' },
+      { details: '53', area: null },
+    ]);
+  });
+
+  it('gives nothing to who can’t see it, nor without its row in the log', async () => {
+    const r = await newRecord(prisma, ana.userId);
+    const path = `/patients/${r.patientId}/activity/export`;
+    await therapist.post(path, {}).expect(403);
+    expect((await activity(r.patientId)).events).toMatchObject([
+      { action: 'patient_activity_exported', denied: true },
+    ]);
+    const record = vi
+      .spyOn(app.get(ActivityLogService), 'record')
+      .mockRejectedValue(new Error('log down'));
+    await director.post(path, {}).expect(500);
+    record.mockRestore();
   });
 });

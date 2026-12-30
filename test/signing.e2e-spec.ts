@@ -3,10 +3,7 @@ import type { INestApplication } from '@nestjs/common';
 import type { App } from 'supertest/types.js';
 import { createEvolution, type Signer } from '../prisma/clinical-fixtures.js';
 import { ActivityLogService } from '../src/activity-log/activity-log.service.js';
-import type {
-  ClarificationNoteView,
-  ClinicalRecordPage,
-} from '../src/clinical-records/clinical-records.service.js';
+import type { ClinicalRecordPage } from '../src/clinical-records/clinical-records.service.js';
 import type { SavedDraft } from '../src/clinical-records/drafts.service.js';
 import {
   evolutionHash,
@@ -386,7 +383,7 @@ describe('Firma · HU-26 and HU-27 (e2e)', () => {
       }
     });
 
-    it('while open only the treating therapist; once closed, only Dirección (criteria 1 and 11)', async () => {
+    it('only the treating therapist, and only while it is open', async () => {
       const open = await signedEvolution();
       const body = () => ({ id: randomUUID(), text: 'Aclaración' });
       await director.post(open.notes, body()).expect(403);
@@ -395,10 +392,20 @@ describe('Firma · HU-26 and HU-27 (e2e)', () => {
       const closed = await signedEvolution(true);
       const late = await therapist.post(closed.notes, body()).expect(409);
       expect(late.body).toMatchObject({ code: 'RECORD_CLOSED' });
-      const signer = await director.get(`${closed.path}/signer`).expect(200);
-      expect(signer.body).toMatchObject({ role: 'Dirección' });
-      const res = await director.post(closed.notes, body()).expect(201);
-      expect((res.body as ClarificationNoteView).signerRole).toBe('Dirección');
+      await therapist.get(`${closed.path}/signer`).expect(409);
+      await director.post(closed.notes, body()).expect(403);
+
+      // Saved, the answer got lost and the record was closed meanwhile.
+      const note = body();
+      await therapist.post(open.notes, note).expect(201);
+      await prisma.clinicalRecord.update({
+        where: { id: open.record.id },
+        data: { closedAt: new Date() },
+      });
+      await therapist.post(open.notes, note).expect(201);
+      await therapist.post(open.notes, body()).expect(409);
+      const page = await director.get(closed.path).expect(200);
+      expect(page.body).toMatchObject({ canAddNote: false });
     });
   });
 });

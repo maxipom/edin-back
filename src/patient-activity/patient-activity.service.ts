@@ -20,7 +20,10 @@ import {
   SAVES,
   shownActions,
 } from './activity-kinds.js';
-import type { ActivityQuery } from './patient-activity.schemas.js';
+import type {
+  ActivityExport,
+  ActivityQuery,
+} from './patient-activity.schemas.js';
 
 /** Codes and data: the front writes the sentence (HU-32, criterion 4). */
 export interface ActivityEvent {
@@ -50,6 +53,16 @@ export interface ActivityPage {
   /** To ask for the other pages: what happens meanwhile doesn't move them. */
   until: string;
 }
+
+/** For the spreadsheet of "Exportar a Excel". */
+export interface ExportedActivity {
+  events: ActivityEvent[];
+  /** More than events.length if it has over EXPORT_MAX. */
+  total: number;
+}
+
+/** The newest ones: enough for years of a patient, and it can't hang. */
+export const EXPORT_MAX = 10_000;
 
 /** Events of a page (criterion 9). */
 export const PAGE_SIZE = 50;
@@ -99,7 +112,10 @@ export class PatientActivityService {
     if (!patient) throw notFound();
 
     const until = query.until ?? new Date();
-    const visits = await this.visits(patientId, query, until);
+    const visits = await this.visits(patientId, query, until, {
+      limit: PAGE_SIZE,
+      offset: (query.page - 1) * PAGE_SIZE,
+    });
     const events = await this.eventsOf(visits.rows);
     // Kept, but not listed: criterion 5 says which accesses show.
     await log('success');
@@ -118,6 +134,53 @@ export class PatientActivityService {
   }
 
   /**
+   * Everything the filters leave, to save outside EDIN. Unlike looking at it,
+   * this can't go unlogged: if the row isn't written, nothing is given.
+   */
+  async export(
+    patientId: string,
+    filters: ActivityExport,
+    user: SessionUser,
+    origin: RequestOrigin,
+  ): Promise<ExportedActivity> {
+    const patient = await this.prisma.patient.findUnique({
+      where: { id: patientId },
+      select: { clinicalRecords: { select: { id: true } } },
+    });
+    const row = {
+      ...actorOf(user, origin),
+      action: 'patient_activity_exported',
+      entity: 'patient',
+      entityId: patient ? patientId : undefined,
+      patientId: patient ? patientId : undefined,
+    };
+    if (!viewsActivity(user)) {
+      await this.activityLog.recordBestEffort({ ...row, outcome: 'denied' });
+      throw patientForbidden();
+    }
+    if (!patient) throw notFound();
+
+    const visits = await this.visits(
+      patientId,
+      filters,
+      filters.until ?? new Date(),
+      { limit: EXPORT_MAX, offset: 0 },
+    );
+    const events = await this.eventsOf(visits.rows);
+    await this.activityLog.record({
+      ...row,
+      // From a record's filter, it shows in that record too.
+      clinicalRecordId: patient.clinicalRecords.find(
+        (r) => r.id === filters.record,
+      )?.id,
+      // How many came out, and of which kind.
+      details: [events.length, filters.kind].filter(Boolean).join(' · '),
+      outcome: 'success',
+    });
+    return { events, total: visits.total };
+  }
+
+  /**
    * The events of the page. Openings of the same thing by the same person,
    * with less than half an hour between one and the next, come as one with
    * how many they were; the table keeps each (criterion 7). The same with
@@ -127,8 +190,9 @@ export class PatientActivityService {
    */
   private async visits(
     patientId: string,
-    { record, kind, page }: ActivityQuery,
+    { record, kind }: ActivityExport,
     until: Date,
+    { limit, offset }: { limit: number; offset: number },
   ): Promise<{ rows: { id: string; times: number }[]; total: number }> {
     const about = record
       ? Prisma.sql`(l.clinical_record_id = ${record}::uuid AND l.patient_id = ${patientId}::uuid)`
@@ -181,7 +245,7 @@ export class PatientActivityService {
       FROM (SELECT count(*)::int AS total FROM visits) t
       LEFT JOIN (
         SELECT * FROM visits ORDER BY at DESC, id
-        LIMIT ${PAGE_SIZE} OFFSET ${(page - 1) * PAGE_SIZE}
+        LIMIT ${limit} OFFSET ${offset}
       ) v ON true
       ORDER BY v.at DESC, v.id`;
     return {

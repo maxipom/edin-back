@@ -3,20 +3,12 @@ import {
   ActivityLogService,
   type RequestOrigin,
 } from '../activity-log/activity-log.service.js';
-import type { SessionUser } from '../auth/session-user.js';
 import type { ValidSession } from '../auth/sessions.service.js';
 import {
-  type SignAs,
   type SignerView,
   SigningService,
 } from '../signatures/signing.service.js';
-import {
-  actorOf,
-  conflict,
-  manages,
-  notFound,
-  treats,
-} from './clinical-access.js';
+import { actorOf, conflict, notFound, treats } from './clinical-access.js';
 import { isoDay } from './clinical-dates.js';
 import {
   type ClarificationNoteView,
@@ -47,7 +39,7 @@ export class EvolutionsService {
     private readonly activityLog: ActivityLogService,
   ) {}
 
-  /** How they would sign in this record right now. */
+  /** How they would sign in this record: only who treats, while it's open. */
   async signer(
     recordId: string,
     session: ValidSession,
@@ -56,9 +48,10 @@ export class EvolutionsService {
     const record = await this.access.authorize(
       recordId,
       { user: session.user, origin, action: 'signer_viewed' },
-      (r) => mayWrite(session.user, r),
+      (r) => treats(session.user, r),
     );
-    return this.signing.signer(session, signsAs(session.user, record));
+    requireOpen(record);
+    return this.signing.signer(session, 'therapist');
   }
 
   /**
@@ -124,8 +117,8 @@ export class EvolutionsService {
 
   /**
    * "+ Agregar nota aclaratoria" (HU-27): signed as it's created, never a
-   * draft. While the record is open, the treating therapist; once closed,
-   * only Dirección, who signs as such (criterion 11).
+   * draft. Only the treating therapist, and while the record is open: a
+   * closed one takes nothing more, not even from Dirección.
    */
   async addNote(
     recordId: string,
@@ -136,8 +129,10 @@ export class EvolutionsService {
   ): Promise<ClarificationNoteView> {
     const { user } = session;
     const attempt = { user, origin, action: 'clarification_note_signed' };
-    const allowed = (r: RecordRow) => mayWrite(user, r);
-    signsAs(user, await this.access.authorize(recordId, attempt, allowed));
+    const allowed = (r: RecordRow) => treats(user, r);
+    // Whether it's open is asked below: a note sent again, after it was
+    // saved and the record closed, still gets its answer.
+    await this.access.authorize(recordId, attempt, allowed);
     const proof = await this.signing.verify(session, input.password, origin);
 
     return this.access.change(
@@ -172,11 +167,12 @@ export class EvolutionsService {
           if (same) return toNoteView(existing, evolutionRole);
           throw conflict('NOTE_EXISTS');
         }
+        requireOpen(record);
 
         const signature = await this.signing.sign(
           tx,
           session,
-          signsAs(user, record),
+          'therapist',
           proof,
           noteHash({ id: input.id, evolutionId, text: input.text }),
           origin,
@@ -224,15 +220,4 @@ export class EvolutionsService {
       tx,
     );
   }
-}
-
-const mayWrite = (user: SessionUser, record: RecordRow): boolean =>
-  treats(user, record) || (record.closedAt !== null && manages(user));
-
-/** In what capacity, for someone mayWrite() let in. */
-function signsAs(user: SessionUser, record: RecordRow): SignAs {
-  if (record.closedAt === null) return 'therapist';
-  // Their therapist can't write any more: 409, not 403 (criterion 11).
-  if (!manages(user)) throw conflict('RECORD_CLOSED');
-  return 'direction';
 }

@@ -43,6 +43,7 @@ export const ACTIVITY_KINDS = {
     'copy_request_cancelled',
     'copy_request_discarded',
     'copy_issued',
+    'patient_activity_exported',
   ],
 } as const;
 
