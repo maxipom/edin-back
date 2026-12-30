@@ -3,7 +3,6 @@ import {
   ActivityLogService,
   type RequestOrigin,
 } from '../activity-log/activity-log.service.js';
-import { admissionAge, admissionName } from '../admissions/admission-form.js';
 import type { PersonOption } from '../admissions/admissions-list.service.js';
 import { PERMISSIONS } from '../auth/permissions.js';
 import type { SessionUser } from '../auth/session-user.js';
@@ -24,11 +23,7 @@ import {
 import { nameKey } from '../common/name-key.js';
 import { shownPage } from '../common/pages.js';
 import { dueAt, issuesCopies } from '../copies/copy-request.js';
-import type {
-  AdmissionForm,
-  Prisma,
-  SessionModality,
-} from '../generated/prisma/client.js';
+import type { Prisma, SessionModality } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   PAGE_SIZE,
@@ -39,7 +34,6 @@ import {
   byName,
   lastClosed,
   matches,
-  matchesText,
   openRecords,
   type RegistryPerson,
   sortClosed,
@@ -48,7 +42,6 @@ import {
 
 /** What every row has. */
 interface PersonRow {
-  /** The patient or, in "En admisión", the admission. */
   id: string;
   name: string;
   age: number | null;
@@ -66,16 +59,6 @@ export interface TreatmentRow extends PersonRow {
     daysSinceLastEvolution: number | null;
     overdue: boolean;
   }[];
-}
-
-/** "En admisión" (criterion 5). */
-export interface AdmissionPersonRow extends PersonRow {
-  modality: SessionModality;
-  form: AdmissionForm;
-  judicial: boolean;
-  ready: boolean;
-  /** "Falta 1 dato"; 0 when it's ready. */
-  missingValues: number;
 }
 
 /** "Tratamiento cerrado" (criterion 6). */
@@ -103,7 +86,6 @@ export interface RegistryPage {
   page: number;
   pageSize: number;
   treatment: TreatmentRow[];
-  admission: AdmissionPersonRow[];
   closed: ClosedRow[];
 }
 
@@ -146,7 +128,7 @@ type PatientRow = Prisma.PatientGetPayload<{ select: typeof patientSelect }>;
 
 /**
  * "Registro general de pacientes" (HU-21). The state of a person depends on
- * all their records and admissions, so it's worked out here and not in the
+ * all their records, so it's worked out here and not in the
  * query: a center has hundreds of patients, not millions.
  */
 @Injectable()
@@ -184,7 +166,7 @@ export class PatientRegistryService {
     origin: RequestOrigin,
     now = new Date(),
   ): Promise<RegistryPage> {
-    const [patients, active, inProgress] = await Promise.all([
+    const [patients, active] = await Promise.all([
       this.prisma.patient.findMany({
         where: { clinicalRecords: { some: {} } },
         select: patientSelect,
@@ -193,16 +175,6 @@ export class PatientRegistryService {
         where: ACTIVE_THERAPIST,
         select: { id: true },
       }),
-      this.prisma.admission.findMany({
-        where: { assignedAt: null, closedAt: null },
-        orderBy: [
-          { ready: 'desc' },
-          { admittedOn: 'asc' },
-          { createdAt: 'asc' },
-          { id: 'asc' },
-        ],
-        include: { template: { select: { form: true } } },
-      }),
     ]);
     const activeIds = new Set(active.map((u) => u.id));
     const rows = new Map(patients.map((p) => [p.id, p]));
@@ -210,24 +182,13 @@ export class PatientRegistryService {
       toPerson(p, activeIds, issuesCopies(user), centerDay(now)),
     );
 
-    // Each person is in only one tab, in this order (criterion 2). An
-    // admission and a patient are the same person by their DNI.
+    // Each person is in only one tab (criterion 2). Who isn't a patient yet
+    // is only in "Admisiones".
     const treatment = people.filter((p) => openRecords(p).length > 0);
-    const inTreatment = new Set(treatment.map((p) => p.nationalId));
-    const admissions = inProgress
-      .filter((a) => !a.nationalId || !inTreatment.has(a.nationalId))
-      .map((a) => ({ ...a, name: admissionName(a) }));
-    const inAdmission = new Set(admissions.map((a) => a.nationalId));
-    const closed = people.filter(
-      (p) =>
-        openRecords(p).length === 0 &&
-        (!p.nationalId || !inAdmission.has(p.nationalId)),
-    );
+    const closed = people.filter((p) => openRecords(p).length === 0);
 
     const found = {
       TREATMENT: treatment.filter((p) => matches(p, search)),
-      // They have no area nor therapist yet: those filters don't apply.
-      ADMISSION: admissions.filter((a) => matchesText(a, search.q)),
       CLOSED: closed.filter((p) => matches(p, search)),
     };
     const total = found[search.tab].length;
@@ -251,15 +212,6 @@ export class PatientRegistryService {
       };
     };
 
-    const admission = admissionRows(
-      cut('ADMISSION', () => {
-        const all = found.ADMISSION;
-        if (search.sort === 'NAME') return all.sort(byName);
-        return search.sort === 'OLDEST'
-          ? all.sort((a, b) => +a.admittedOn - +b.admittedOn)
-          : all;
-      }),
-    );
     await this.activityLog.recordBestEffort({
       ...actorOf(user, origin),
       action: 'patient_registry_viewed',
@@ -269,7 +221,6 @@ export class PatientRegistryService {
     return {
       counts: {
         TREATMENT: found.TREATMENT.length,
-        ADMISSION: found.ADMISSION.length,
         CLOSED: found.CLOSED.length,
       },
       totals: {
@@ -296,7 +247,6 @@ export class PatientRegistryService {
           overdue: r.overdue,
         })),
       })),
-      admission,
       closed: cut('CLOSED', () => sortClosed(found.CLOSED, search)).map((p) => {
         const last = lastClosed(p, search)!;
         return {
@@ -331,22 +281,6 @@ export class PatientRegistryService {
     };
   }
 }
-
-const admissionRows = (
-  admissions: (Prisma.AdmissionGetPayload<{
-    include: { template: { select: { form: true } } };
-  }> & { name: string })[],
-): AdmissionPersonRow[] =>
-  admissions.map((a) => ({
-    id: a.id,
-    name: a.name,
-    age: admissionAge(a.birthDate),
-    modality: a.modality,
-    form: a.template.form,
-    judicial: a.judicial,
-    ready: a.ready,
-    missingValues: a.missingValues,
-  }));
 
 function toPerson(
   p: PatientRow,
