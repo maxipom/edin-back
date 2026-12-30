@@ -78,6 +78,7 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - Cada búsqueda del registro general y cada lectura de "Actividad" queda en `activity_log` (sin lo que se buscó), pero no se muestra en "Ver cambios".
 - `src/patient-registry/` (HU-21): pide `patients.registry` **y** `records.view_all`. Solo pacientes: quien todavía no lo es está en Admisiones. Cada persona está en una sola pestaña; las reglas y el orden, sin base de datos, en `registry-list.ts`.
 - `src/patient-activity/` (HU-32): una acción nueva sobre un paciente se suma a `activity-kinds.ts` y a `src/lib/activity.ts` del front, o no se ve. Las aperturas y los guardados seguidos se juntan al leer; la tabla guarda cada uno.
+- Exportar la actividad (`POST /patients/:id/activity/export`): hasta 10.000 cambios y, a diferencia de leerla, usa `record()`: sin su fila en el registro no se entrega nada. El Excel lo arma el front, que es quien escribe las frases.
 - `activity_log` y `activity_change` no se editan ni se borran (trigger). Valor anterior y nuevo solo para datos personales (`personal-changes.ts`), nunca para respuestas clínicas.
 
 ## Comandos

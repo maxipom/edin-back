@@ -18,4 +18,8 @@ export const activityQuerySchema = z.object({
     .transform((iso) => new Date(iso))
     .optional(),
 });
+/** Body of POST /patients/:id/activity/export: the same, without pages. */
+export const activityExportSchema = activityQuerySchema.omit({ page: true });
+export type ActivityExport = z.infer<typeof activityExportSchema>;
+
 export type ActivityQuery = z.infer<typeof activityQuerySchema>;
