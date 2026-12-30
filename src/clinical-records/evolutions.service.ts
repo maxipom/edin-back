@@ -130,7 +130,9 @@ export class EvolutionsService {
     const { user } = session;
     const attempt = { user, origin, action: 'clarification_note_signed' };
     const allowed = (r: RecordRow) => treats(user, r);
-    requireOpen(await this.access.authorize(recordId, attempt, allowed));
+    // Whether it's open is asked below: a note sent again, after it was
+    // saved and the record closed, still gets its answer.
+    await this.access.authorize(recordId, attempt, allowed);
     const proof = await this.signing.verify(session, input.password, origin);
 
     return this.access.change(

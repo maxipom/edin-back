@@ -394,6 +394,16 @@ describe('Firma · HU-26 and HU-27 (e2e)', () => {
       expect(late.body).toMatchObject({ code: 'RECORD_CLOSED' });
       await therapist.get(`${closed.path}/signer`).expect(409);
       await director.post(closed.notes, body()).expect(403);
+
+      // Saved, the answer got lost and the record was closed meanwhile.
+      const note = body();
+      await therapist.post(open.notes, note).expect(201);
+      await prisma.clinicalRecord.update({
+        where: { id: open.record.id },
+        data: { closedAt: new Date() },
+      });
+      await therapist.post(open.notes, note).expect(201);
+      await therapist.post(open.notes, body()).expect(409);
       const page = await director.get(closed.path).expect(200);
       expect(page.body).toMatchObject({ canAddNote: false });
     });
