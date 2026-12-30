@@ -42,6 +42,7 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 - Borradores (`drafts.service.ts`): cada guardado manda la `version` sobre la que se escribió; si ya cambió, 409 `DRAFT_CHANGED` y no se pisa nada. Solo su autor sabe que existe. Textos en Markdown.
 - Firma (`src/signatures/`): `verify()` va antes de la transacción (un intento fallido queda contado aunque no se firme nada) y `sign()` adentro. Se pide contraseña solo si la sesión entró con Google y todavía no la escribió (`session.password_verified_at`). Cinco errores pausan la firma, no la sesión.
 - No cambiar `evolutionHash` ni `noteHash` (`evolution-content.ts`): las firmas anteriores parecerían alteradas.
+- Una historia cerrada no recibe nada más, tampoco notas aclaratorias (decidido por Maxi el 29/12). Las que Dirección firmó antes se siguen viendo.
 - Conflictos: 409 con un código (`RECORD_CLOSED`, `DRAFT_PENDING`, `AREA_TAKEN`…); el texto lo pone el front.
 - Registro de actividad: las lecturas usan `recordBestEffort` (también las que solo piden más evoluciones); la firma y la copia usan `record(evento, tx)` en la misma transacción. Nunca guardar textos clínicos en `details`.
 - Listados paginados (evoluciones, admisiones, registro general): `page`, `pageSize` y el total; la página se acota con `shownPage()` (`src/common/pages.ts`).
@@ -75,7 +76,7 @@ Responder en español rioplatense y explicar las decisiones de Nest de forma did
 ## Registro general y actividad
 
 - Cada búsqueda del registro general y cada lectura de "Actividad" queda en `activity_log` (sin lo que se buscó), pero no se muestra en "Ver cambios".
-- `src/patient-registry/` (HU-21): pide `patients.registry` **y** `records.view_all`. Cada persona está en una sola pestaña; las reglas y el orden, sin base de datos, en `registry-list.ts`.
+- `src/patient-registry/` (HU-21): pide `patients.registry` **y** `records.view_all`. Solo pacientes: quien todavía no lo es está en Admisiones. Cada persona está en una sola pestaña; las reglas y el orden, sin base de datos, en `registry-list.ts`.
 - `src/patient-activity/` (HU-32): una acción nueva sobre un paciente se suma a `activity-kinds.ts` y a `src/lib/activity.ts` del front, o no se ve. Las aperturas y los guardados seguidos se juntan al leer; la tabla guarda cada uno.
 - `activity_log` y `activity_change` no se editan ni se borran (trigger). Valor anterior y nuevo solo para datos personales (`personal-changes.ts`), nunca para respuestas clínicas.
 

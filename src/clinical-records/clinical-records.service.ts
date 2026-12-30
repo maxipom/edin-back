@@ -350,7 +350,7 @@ export class ClinicalRecordsService {
       isTreatingTherapist: treating,
       draft,
       suggestedFormat,
-      canAddNote: r.closedAt ? can(PERMISSIONS.RECORDS_MANAGE) : treating,
+      canAddNote: writes,
       canClose: r.closedAt === null && (treating || manages(user)),
       canReopen: r.closedAt !== null && (treating || manages(user)),
       readableUntil:
